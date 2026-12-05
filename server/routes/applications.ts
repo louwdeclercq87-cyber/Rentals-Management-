@@ -1,0 +1,232 @@
+import { Router } from 'express';
+import { getDb } from '../db.ts';
+import { requireRole } from '../middleware.ts';
+import type { AuthedRequest } from '../middleware.ts';
+
+export const applicationsRouter = Router();
+
+applicationsRouter.get('/', requireRole('agent', 'landlord'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const db = getDb();
+
+  const whereClause = user.role === 'landlord' ? 'WHERE p.landlord_id = ?' : '';
+  const sql = `
+    SELECT a.*,
+           un.unit_number, un.unit_type, un.market_rent, un.deposit_required,
+           p.id AS property_id, p.name AS property_name, p.suburb, p.city,
+           ld.name AS landlord_name
+    FROM applications a
+    JOIN units un ON un.id = a.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users ld ON ld.id = p.landlord_id
+    ${whereClause}
+    ORDER BY a.created_at DESC
+  `;
+
+  const rows = user.role === 'landlord' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  res.json({ applications: rows });
+});
+
+applicationsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
+  const {
+    unit_id, applicant_name, applicant_email, applicant_phone, id_number,
+    employer_name, net_monthly_income, credit_score, fica_complete,
+    viewing_date, desired_move_in, proposed_lease_months, stage, agent_notes,
+  } = req.body as Record<string, unknown>;
+
+  if (!unit_id || !applicant_name || !applicant_email) {
+    res.status(400).json({ error: 'Unit, applicant name, and email are required' });
+    return;
+  }
+
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO applications (
+      unit_id, applicant_name, applicant_email, applicant_phone, id_number,
+      employer_name, net_monthly_income, credit_score, fica_complete,
+      viewing_date, desired_move_in, proposed_lease_months, stage, agent_notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    Number(unit_id),
+    String(applicant_name),
+    String(applicant_email),
+    String(applicant_phone || ''),
+    String(id_number || ''),
+    String(employer_name || ''),
+    Number(net_monthly_income || 0),
+    Number(credit_score || 660),
+    fica_complete ? 1 : 0,
+    String(viewing_date || ''),
+    String(desired_move_in || '2027-01-01'),
+    Number(proposed_lease_months || 12),
+    String(stage || 'New Inquiry'),
+    String(agent_notes || '')
+  );
+
+  res.status(201).json({ id: Number(result.lastInsertRowid) });
+});
+
+applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const user = req.currentUser!;
+  const {
+    stage, credit_score, fica_complete, viewing_date, agent_notes, landlord_recommendation,
+  } = req.body as Record<string, unknown>;
+
+  const db = getDb();
+
+  if (user.role === 'landlord') {
+    const rec = String(landlord_recommendation || 'Approved by Landlord');
+    const nextStage = stage === 'Approved' || stage === 'Declined' ? String(stage) : null;
+    db.prepare(`
+      UPDATE applications
+      SET landlord_recommendation = ?,
+          stage = COALESCE(?, stage)
+      WHERE id = ?
+    `).run(rec, nextStage, id);
+    res.json({ ok: true });
+    return;
+  }
+
+  db.prepare(`
+    UPDATE applications
+    SET stage = COALESCE(?, stage),
+        credit_score = COALESCE(?, credit_score),
+        fica_complete = COALESCE(?, fica_complete),
+        viewing_date = COALESCE(?, viewing_date),
+        agent_notes = COALESCE(?, agent_notes),
+        landlord_recommendation = COALESCE(?, landlord_recommendation)
+    WHERE id = ?
+  `).run(
+    stage !== undefined ? String(stage) : null,
+    credit_score !== undefined ? Number(credit_score) : null,
+    fica_complete !== undefined ? (fica_complete ? 1 : 0) : null,
+    viewing_date !== undefined ? String(viewing_date) : null,
+    agent_notes !== undefined ? String(agent_notes) : null,
+    landlord_recommendation !== undefined ? String(landlord_recommendation) : null,
+    id
+  );
+
+  res.json({ ok: true });
+});
+
+applicationsRouter.post('/:id/onboard', requireRole('agent'), (req: AuthedRequest, res) => {
+  const appId = Number(req.params.id);
+  const db = getDb();
+
+  const appRow = db.prepare(`
+    SELECT a.*, un.property_id, un.market_rent, un.deposit_required, un.unit_number, p.landlord_id, p.name AS property_name
+    FROM applications a
+    JOIN units un ON un.id = a.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE a.id = ?
+  `).get(appId) as Record<string, unknown> | undefined;
+
+  if (!appRow) {
+    res.status(404).json({ error: 'Application not found' });
+    return;
+  }
+
+  const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(String(appRow.applicant_email)) as { id: number } | undefined;
+  let tenantId: number;
+
+  if (existingUser) {
+    tenantId = existingUser.id;
+  } else {
+    const parts = String(appRow.applicant_name).trim().split(/\s+/);
+    const initials = parts.map((p) => p[0] || '').join('').slice(0, 2).toUpperCase() || 'TN';
+    const created = db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        employer_or_business, monthly_net_income
+      ) VALUES ('tenant', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?)
+    `).run(
+      String(appRow.applicant_name),
+      String(appRow.applicant_email),
+      String(appRow.applicant_phone || ''),
+      String(appRow.id_number || ''),
+      initials,
+      String(appRow.employer_name || ''),
+      Number(appRow.net_monthly_income || 0)
+    );
+    tenantId = Number(created.lastInsertRowid);
+  }
+
+  const startDate = String(appRow.desired_move_in || '2027-01-01');
+  const months = Number(appRow.proposed_lease_months || 12);
+  const startDt = new Date(`${startDate}T00:00:00Z`);
+  startDt.setUTCMonth(startDt.getUTCMonth() + months);
+  startDt.setUTCDate(startDt.getUTCDate() - 1);
+  const endDate = startDt.toISOString().slice(0, 10);
+
+  const leaseCode = `LSE-${startDate.slice(0, 4)}-${appId}${Math.floor(10 + Math.random() * 89)}`;
+  const trustRef = `PP-TR-${appId}-${String(appRow.unit_number).replace(/\s+/g, '')}`;
+  const monthlyRent = Number(appRow.market_rent);
+  const deposit = Number(appRow.deposit_required);
+
+  const leaseRes = db.prepare(`
+    INSERT INTO leases (
+      lease_code, unit_id, tenant_id, landlord_id, lease_type, start_date, end_date,
+      monthly_rent, escalation_pct, due_day, deposit_principal, deposit_interest_rate,
+      deposit_interest_accrued, trust_account_ref, status, special_conditions
+    ) VALUES (?, ?, ?, ?, 'Fixed Term (CPA)', ?, ?, ?, 8.0, 1, ?, 6.25, 0, ?, 'Active', 'Onboarded via PropPulse Application Pipeline.')
+  `).run(
+    leaseCode,
+    Number(appRow.unit_id),
+    tenantId,
+    Number(appRow.landlord_id),
+    startDate,
+    endDate,
+    monthlyRent,
+    deposit,
+    trustRef
+  );
+  const leaseId = Number(leaseRes.lastInsertRowid);
+
+  // Create initial move-in invoice (first month rent + security deposit)
+  const billingPeriod = startDate.slice(0, 7);
+  const invNum = `INV-${billingPeriod.replace('-', '')}-NEW${leaseId}`;
+  db.prepare(`
+    INSERT INTO invoices (
+      invoice_number, lease_id, tenant_id, billing_period, issue_date, due_date,
+      rent_amount, other_charges, other_description, total_amount, amount_paid, status, arrears_stage
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Security Deposit (Trust Account)', ?, 0, 'Unpaid', 'None')
+  `).run(
+    invNum, leaseId, tenantId, billingPeriod, startDate, startDate,
+    monthlyRent, deposit, monthlyRent + deposit
+  );
+
+  // Schedule Ingoing Inspection + 6 standard rooms
+  const inspRes = db.prepare(`
+    INSERT INTO inspections (unit_id, lease_id, inspection_type, scheduled_date, status, overall_summary)
+    VALUES (?, ?, 'Ingoing', ?, 'Scheduled', 'Auto-scheduled joint ingoing inspection per SA Rental Housing Act.')
+  `).run(Number(appRow.unit_id), leaseId, startDate);
+  const inspId = Number(inspRes.lastInsertRowid);
+  const defaultRooms = [
+    'Entrance & Security',
+    'Lounge & Dining Area',
+    'Kitchen & Appliances',
+    'Main Bedroom & BICs',
+    'Bathrooms & Geyser',
+    'Exterior / Balcony / Parking',
+  ];
+  const insertRoom = db.prepare(`
+    INSERT INTO inspection_items (inspection_id, room_area, condition, agent_notes)
+    VALUES (?, ?, 'Good', 'Pending ingoing walkthrough.')
+  `);
+  for (const room of defaultRooms) {
+    insertRoom.run(inspId, room);
+  }
+
+  // Update unit status and application stage
+  db.prepare("UPDATE units SET status = 'Occupied' WHERE id = ?").run(Number(appRow.unit_id));
+  db.prepare("UPDATE applications SET stage = 'Onboarded' WHERE id = ?").run(appId);
+
+  res.status(201).json({
+    ok: true,
+    tenantId,
+    leaseId,
+    leaseCode,
+    inspectionId: inspId,
+  });
+});

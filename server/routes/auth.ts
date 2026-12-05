@@ -1,0 +1,106 @@
+import { Router } from 'express';
+import { getDb, resetDemoDb } from '../db.ts';
+import { attachUser } from '../middleware.ts';
+import type { AuthedRequest } from '../middleware.ts';
+
+export const authRouter = Router();
+
+authRouter.get('/personas', (_req, res) => {
+  const db = getDb();
+  const users = db.prepare(`
+    SELECT u.id, u.role, u.name, u.email, u.avatar_initials, u.entity_name, u.phone,
+      (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id) AS property_count,
+      (SELECT p.name || ' — ' || un.unit_number
+       FROM leases l
+       JOIN units un ON un.id = l.unit_id
+       JOIN properties p ON p.id = un.property_id
+       WHERE l.tenant_id = u.id AND l.status != 'Ended'
+       LIMIT 1) AS active_unit_label
+    FROM users u
+    ORDER BY CASE u.role WHEN 'agent' THEN 1 WHEN 'landlord' THEN 2 ELSE 3 END, u.id ASC
+  `).all();
+
+  res.json({ personas: users });
+});
+
+authRouter.post('/login', (req, res) => {
+  const { email, password } = req.body as { email?: string; password?: string };
+  if (!email) {
+    res.status(400).json({ error: 'Email is required' });
+    return;
+  }
+  const db = getDb();
+  const user = db.prepare(`
+    SELECT id, role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+           entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
+           maintenance_auto_approve_limit, employer_or_business, monthly_net_income,
+           emergency_contact_name, emergency_contact_phone
+    FROM users WHERE LOWER(email) = LOWER(?)
+  `).get(email.trim()) as Record<string, unknown> | undefined;
+
+  if (!user || (password && user.password !== password)) {
+    res.status(401).json({ error: 'Invalid email or password (demo password is demo123)' });
+    return;
+  }
+
+  const { password: _removed, ...safeUser } = user;
+  void _removed;
+  res.json({ user: safeUser });
+});
+
+authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const db = getDb();
+
+  let unreadMessages = 0;
+  let pendingMaintenanceApprovals = 0;
+  let unpaidInvoices = 0;
+  let unsignedInspections = 0;
+  let pendingApplications = 0;
+
+  if (user.role === 'agent') {
+    unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0').get() as { c: number }).c);
+    pendingMaintenanceApprovals = Number((db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get() as { c: number }).c);
+    unpaidInvoices = Number((db.prepare("SELECT COUNT(*) AS c FROM invoices WHERE status IN ('Unpaid', 'Overdue', 'Partially Paid')").get() as { c: number }).c);
+    unsignedInspections = Number((db.prepare("SELECT COUNT(*) AS c FROM inspections WHERE status IN ('Scheduled', 'Awaiting Tenant Sign-Off')").get() as { c: number }).c);
+    pendingApplications = Number((db.prepare("SELECT COUNT(*) AS c FROM applications WHERE stage NOT IN ('Onboarded', 'Declined')").get() as { c: number }).c);
+  } else if (user.role === 'landlord') {
+    unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0').get(user.id) as { c: number }).c);
+    pendingMaintenanceApprovals = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM maintenance_tickets mt
+      JOIN units u ON u.id = mt.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.landlord_id = ? AND mt.landlord_approval_status = 'Pending'
+    `).get(user.id) as { c: number }).c);
+    pendingApplications = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM applications a
+      JOIN units u ON u.id = a.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.landlord_id = ? AND a.stage = 'Landlord Review'
+    `).get(user.id) as { c: number }).c);
+  } else {
+    unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0').get(user.id) as { c: number }).c);
+    unpaidInvoices = Number((db.prepare("SELECT COUNT(*) AS c FROM invoices WHERE tenant_id = ? AND status IN ('Unpaid', 'Overdue', 'Partially Paid')").get(user.id) as { c: number }).c);
+    unsignedInspections = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM inspections i
+      JOIN leases l ON l.id = i.lease_id
+      WHERE l.tenant_id = ? AND i.status = 'Awaiting Tenant Sign-Off' AND i.tenant_signed = 0
+    `).get(user.id) as { c: number }).c);
+  }
+
+  res.json({
+    user,
+    badges: {
+      unreadMessages,
+      pendingMaintenanceApprovals,
+      unpaidInvoices,
+      unsignedInspections,
+      pendingApplications,
+    },
+  });
+});
+
+authRouter.post('/reset-demo', (_req, res) => {
+  resetDemoDb();
+  res.json({ ok: true, message: 'Demo database reset to clean South African portfolio state.' });
+});
