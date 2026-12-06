@@ -5,13 +5,15 @@ import { createSchema } from './schema.ts';
 import { seedDatabase } from './seed.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'rentals.db');
+const DB_PATH = process.env.RENTALS_DB_PATH
+  ? path.resolve(process.env.RENTALS_DB_PATH)
+  : path.join(DATA_DIR, 'rentals.db');
 
 let dbInstance: DatabaseSync | null = null;
 
 export function getDb(): DatabaseSync {
   if (!dbInstance) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     dbInstance = new DatabaseSync(DB_PATH);
     dbInstance.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   }

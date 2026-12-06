@@ -126,6 +126,10 @@ applicationsRouter.post('/:id/onboard', requireRole('agent'), (req: AuthedReques
     res.status(404).json({ error: 'Application not found' });
     return;
   }
+  if (String(appRow.stage) === 'Onboarded') {
+    res.status(409).json({ error: 'This application is already onboarded' });
+    return;
+  }
 
   const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(String(appRow.applicant_email)) as { id: number } | undefined;
   let tenantId: number;

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { ownerCollected, roundMoney } from '../collections.ts';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
@@ -156,14 +157,24 @@ financialsRouter.post('/invoices/:id/pay', requireRole('agent', 'tenant'), (req:
     return;
   }
 
-  const remaining = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
-  const payAmount = amount ? Number(amount) : remaining;
-  if (payAmount <= 0) {
+  const remaining = roundMoney(Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid)));
+  const requested = amount === undefined || amount === null ? remaining : Number(amount);
+  if (!Number.isFinite(requested) || requested <= 0) {
     res.status(400).json({ error: 'Payment amount must be greater than zero' });
     return;
   }
+  if (remaining <= 0) {
+    res.status(400).json({ error: 'Invoice is already settled' });
+    return;
+  }
+  if (requested - remaining > 0.009) {
+    res.status(400).json({ error: 'Payment exceeds the outstanding balance' });
+    return;
+  }
+  const payAmount = roundMoney(requested);
 
-  const newPaid = Math.round((Number(inv.amount_paid) + payAmount) * 100) / 100;
+  const collectedBefore = ownerCollected(Number(inv.amount_paid), inv);
+  const newPaid = roundMoney(Number(inv.amount_paid) + payAmount);
   const newStatus = newPaid >= Number(inv.total_amount) - 0.01 ? 'Paid' : 'Partially Paid';
   const payRef = reference || `EFT-${Date.now().toString().slice(-6)}`;
   const payDate = payment_date || new Date().toISOString().slice(0, 10);
@@ -185,12 +196,13 @@ financialsRouter.post('/invoices/:id/pay', requireRole('agent', 'tenant'), (req:
     WHERE landlord_id = ? AND billing_period = ? AND status = 'Pending Payout'
   `).get(Number(inv.landlord_id), String(inv.billing_period)) as Record<string, unknown> | undefined;
 
-  if (pendingStmt) {
+  const ownerIncrease = roundMoney(ownerCollected(newPaid, inv) - collectedBefore);
+  if (pendingStmt && ownerIncrease > 0) {
     const landlord = db.prepare('SELECT commission_pct FROM users WHERE id = ?').get(Number(inv.landlord_id)) as { commission_pct: number };
-    const newGross = Math.round((Number(pendingStmt.gross_collected) + payAmount) * 100) / 100;
-    const newFee = Math.round(newGross * (landlord.commission_pct / 100) * 100) / 100;
-    const newVat = Math.round(newFee * 0.15 * 100) / 100;
-    const newNet = Math.round((newGross - newFee - newVat - Number(pendingStmt.maintenance_deductions) - Number(pendingStmt.municipal_levy_deductions)) * 100) / 100;
+    const newGross = roundMoney(Number(pendingStmt.gross_collected) + ownerIncrease);
+    const newFee = roundMoney(newGross * (landlord.commission_pct / 100));
+    const newVat = roundMoney(newFee * 0.15);
+    const newNet = roundMoney(newGross - newFee - newVat - Number(pendingStmt.maintenance_deductions) - Number(pendingStmt.municipal_levy_deductions));
     db.prepare(`
       UPDATE landlord_statements
       SET gross_collected = ?, management_fee_excl_vat = ?, vat_on_fee = ?, net_payout = ?
@@ -268,12 +280,17 @@ financialsRouter.post('/statements/generate', requireRole('agent'), (req: Authed
     const exists = db.prepare('SELECT id FROM landlord_statements WHERE landlord_id = ? AND billing_period = ?').get(ldId, period);
     if (exists) continue;
 
-    const grossRow = db.prepare(`
-      SELECT COALESCE(SUM(i.amount_paid), 0) AS gross
+    const invoiceRows = db.prepare(`
+      SELECT i.amount_paid, i.total_amount, i.other_charges, i.other_description
       FROM invoices i
       JOIN leases l ON l.id = i.lease_id
       WHERE l.landlord_id = ? AND i.billing_period = ?
-    `).get(ldId, period) as { gross: number };
+    `).all(ldId, period) as Array<{
+      amount_paid: number;
+      total_amount: number;
+      other_charges: number;
+      other_description: string;
+    }>;
 
     const maintRow = db.prepare(`
       SELECT COALESCE(SUM(mt.final_cost), 0) AS mcost
@@ -286,7 +303,7 @@ financialsRouter.post('/statements/generate', requireRole('agent'), (req: Authed
 
     const levyRow = db.prepare('SELECT COALESCE(SUM(monthly_levy_estimate), 0) AS levy FROM properties WHERE landlord_id = ?').get(ldId) as { levy: number };
 
-    const gross = Number(grossRow.gross || 0);
+    const gross = roundMoney(invoiceRows.reduce((sum, row) => sum + ownerCollected(Number(row.amount_paid), row), 0));
     const feePct = Number(ld.commission_pct || 8.0);
     const fee = Math.round(gross * (feePct / 100) * 100) / 100;
     const vat = Math.round(fee * 0.15 * 100) / 100;

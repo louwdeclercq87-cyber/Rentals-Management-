@@ -134,7 +134,12 @@ maintenanceRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) =>
     approvalStatus = 'Pending';
   }
 
-  const completedAt = nextStatus === 'Completed' ? new Date().toISOString().slice(0, 19).replace('T', ' ') : String(ticket.completed_at || '');
+  // A later edit of a finished job must keep the original completion date.
+  // Statements deduct final_cost by that month, so rewriting it charges the owner again.
+  let completedAt = String(ticket.completed_at || '');
+  if (nextStatus === 'Completed' && (String(ticket.status) !== 'Completed' || completedAt === '')) {
+    completedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  }
 
   db.prepare(`
     UPDATE maintenance_tickets
