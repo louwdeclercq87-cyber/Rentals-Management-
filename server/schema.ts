@@ -386,6 +386,14 @@ export function createSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS share_link_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      share_link_id INTEGER NOT NULL REFERENCES property_share_links(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      access_token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS prospect_doc_submissions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       share_link_id INTEGER NOT NULL REFERENCES property_share_links(id) ON DELETE CASCADE,

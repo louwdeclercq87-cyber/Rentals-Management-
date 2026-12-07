@@ -186,6 +186,7 @@ export function resetDemoDb(): DatabaseSync {
     'agency_forms',
     'agent_personal_forms',
     'prospect_doc_submissions',
+    'share_link_sessions',
     'property_share_links',
     'agent_work_logs',
     'marketing_posts',

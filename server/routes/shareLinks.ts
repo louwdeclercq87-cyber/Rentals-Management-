@@ -1,8 +1,35 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import type { DatabaseSync } from 'node:sqlite';
 import { getDb } from '../db.ts';
 import { attachUser, requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+
+type ShareAccount = {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+};
+
+function issueShareAccess(db: DatabaseSync, shareLinkId: number, userId: number): string {
+  const accessToken = crypto.randomBytes(24).toString('hex');
+  db.prepare(
+    'INSERT INTO share_link_sessions (share_link_id, user_id, access_token) VALUES (?, ?, ?)'
+  ).run(shareLinkId, userId, accessToken);
+  return accessToken;
+}
+
+function loadShareAccount(db: DatabaseSync, shareLinkId: number, accessToken: string): ShareAccount | undefined {
+  const token = accessToken.trim();
+  if (!token) return undefined;
+  return db.prepare(`
+    SELECT u.id, u.name, u.email, u.phone
+    FROM share_link_sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.share_link_id = ? AND s.access_token = ?
+  `).get(shareLinkId, token) as ShareAccount | undefined;
+}
 
 export const shareLinksRouter = Router();
 
@@ -120,7 +147,7 @@ shareLinksRouter.post('/', attachUser, requireRole('agent'), (req: AuthedRequest
 // Public: inspect a property invite link, checklist status, and unlocked details if eligible
 shareLinksRouter.get('/public/:token', (req, res) => {
   const token = String(req.params.token || '').trim();
-  const userIdParam = req.query.userId ? Number(req.query.userId) : null;
+  const accessToken = typeof req.query.accessToken === 'string' ? req.query.accessToken : '';
   const db = getDb();
 
   const link = db.prepare(`
@@ -151,7 +178,7 @@ shareLinksRouter.get('/public/:token', (req, res) => {
   }
 
   // Increment click count on initial anonymous load
-  if (!userIdParam) {
+  if (!accessToken) {
     db.prepare('UPDATE property_share_links SET clicks_count = clicks_count + 1 WHERE id = ?').run(Number(link.id));
   }
 
@@ -170,20 +197,18 @@ shareLinksRouter.get('/public/:token', (req, res) => {
   let leadId: number | null = null;
   let submissions: Array<Record<string, unknown>> = [];
 
-  if (userIdParam && Number.isInteger(userIdParam)) {
-    const userRow = db.prepare('SELECT id, name, email, phone, role, employer_or_business, monthly_net_income FROM users WHERE id = ?').get(userIdParam) as Record<string, unknown> | undefined;
-    if (userRow) {
-      account = userRow;
-      submissions = db.prepare(`
-        SELECT id, doc_name, file_name, notes, status, submitted_at, lead_id
-        FROM prospect_doc_submissions
-        WHERE share_link_id = ? AND user_id = ?
-        ORDER BY submitted_at ASC
-      `).all(Number(link.id), userIdParam) as Array<Record<string, unknown>>;
+  const sessionAccount = accessToken ? loadShareAccount(db, Number(link.id), accessToken) : undefined;
+  if (sessionAccount) {
+    account = { ...sessionAccount, role: 'tenant' };
+    submissions = db.prepare(`
+      SELECT id, doc_name, file_name, notes, status, submitted_at, lead_id
+      FROM prospect_doc_submissions
+      WHERE share_link_id = ? AND user_id = ?
+      ORDER BY submitted_at ASC
+    `).all(Number(link.id), sessionAccount.id) as Array<Record<string, unknown>>;
 
-      const matchedLead = db.prepare('SELECT id FROM leads WHERE LOWER(email) = LOWER(?) ORDER BY id DESC LIMIT 1').get(String(userRow.email)) as { id: number } | undefined;
-      leadId = matchedLead?.id ?? (submissions[0]?.lead_id ? Number(submissions[0].lead_id) : null);
-    }
+    const matchedLead = db.prepare('SELECT id FROM leads WHERE LOWER(email) = LOWER(?) ORDER BY id DESC LIMIT 1').get(sessionAccount.email) as { id: number } | undefined;
+    leadId = matchedLead?.id ?? (submissions[0]?.lead_id ? Number(submissions[0].lead_id) : null);
   }
 
   const submittedNames = new Set(submissions.map((s) => String(s.doc_name)));
@@ -290,20 +315,37 @@ shareLinksRouter.post('/public/:token/register', (req, res) => {
   const cleanPassword = String(password || 'prospect123').trim() || 'prospect123';
   const netIncome = Number(monthly_net_income || 0);
 
-  // Create or retrieve user account
-  const existingUser = db.prepare('SELECT id, name, email, phone, role FROM users WHERE LOWER(email) = LOWER(?)').get(cleanEmail) as Record<string, unknown> | undefined;
+  // Create or retrieve a prospect account. Never adopt or rewrite an agency,
+  // agent, or landlord login — the invite page shows the agent's email, and
+  // this route is unauthenticated.
+  const existingUser = db.prepare(
+    'SELECT id, name, email, phone, role, password FROM users WHERE LOWER(email) = LOWER(?)'
+  ).get(cleanEmail) as { id: number; name: string; email: string; phone: string; role: string; password: string } | undefined;
   let userId: number;
-  let userRecord: Record<string, unknown>;
+  let userRecord: { id: number; name: string; email: string; phone: string; role: 'tenant' };
+
+  if (existingUser && existingUser.role !== 'tenant') {
+    res.status(409).json({
+      error: 'This email belongs to an agency login. Use a personal email address to register for this property.',
+    });
+    return;
+  }
 
   if (existingUser) {
-    userId = Number(existingUser.id);
+    if (existingUser.password !== cleanPassword) {
+      res.status(401).json({
+        error: 'That email is already registered. Enter the password for the existing account to continue.',
+      });
+      return;
+    }
+    userId = existingUser.id;
     db.prepare(`
       UPDATE users
       SET phone = CASE WHEN ? != '' THEN ? ELSE phone END,
           id_or_reg_number = CASE WHEN ? != '' THEN ? ELSE id_or_reg_number END,
           employer_or_business = CASE WHEN ? != '' THEN ? ELSE employer_or_business END,
           monthly_net_income = CASE WHEN ? > 0 THEN ? ELSE monthly_net_income END
-      WHERE id = ?
+      WHERE id = ? AND role = 'tenant'
     `).run(
       cleanPhone, cleanPhone,
       String(id_number || ''), String(id_number || ''),
@@ -311,7 +353,13 @@ shareLinksRouter.post('/public/:token/register', (req, res) => {
       netIncome, netIncome,
       userId
     );
-    userRecord = { ...existingUser, phone: cleanPhone };
+    userRecord = {
+      id: userId,
+      name: existingUser.name,
+      email: existingUser.email,
+      phone: cleanPhone || existingUser.phone,
+      role: 'tenant',
+    };
   } else {
     const parts = cleanName.split(/\s+/);
     const initials = parts.map((p) => p[0] || '').join('').slice(0, 2).toUpperCase() || 'PR';
@@ -374,9 +422,12 @@ shareLinksRouter.post('/public/:token/register', (req, res) => {
 
   db.prepare('UPDATE property_share_links SET registrations_count = registrations_count + 1 WHERE id = ?').run(Number(link.id));
 
+  const accessToken = issueShareAccess(db, Number(link.id), userId);
+
   res.status(201).json({
     ok: true,
     user: userRecord,
+    accessToken,
     leadId,
     requiredDocs,
   });
@@ -385,15 +436,15 @@ shareLinksRouter.post('/public/:token/register', (req, res) => {
 // Public: submit a checklist document to unlock full property access
 shareLinksRouter.post('/public/:token/submit-doc', (req, res) => {
   const token = String(req.params.token || '').trim();
-  const { user_id, doc_name, file_name, notes } = req.body as {
-    user_id?: number;
+  const { accessToken, doc_name, file_name, notes } = req.body as {
+    accessToken?: string;
     doc_name?: string;
     file_name?: string;
     notes?: string;
   };
 
-  if (!user_id || !doc_name) {
-    res.status(400).json({ error: 'Account user_id and document name are required.' });
+  if (!accessToken || !doc_name) {
+    res.status(401).json({ error: 'Sign in through this invite before submitting documents.' });
     return;
   }
 
@@ -410,9 +461,9 @@ shareLinksRouter.post('/public/:token/submit-doc', (req, res) => {
     return;
   }
 
-  const user = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(Number(user_id)) as { id: number; name: string; email: string } | undefined;
+  const user = loadShareAccount(db, Number(link.id), String(accessToken));
   if (!user) {
-    res.status(404).json({ error: 'Account not found. Please register first.' });
+    res.status(401).json({ error: 'This invite session is not valid. Please register again.' });
     return;
   }
 
@@ -464,7 +515,7 @@ shareLinksRouter.post('/public/:token/submit-doc', (req, res) => {
           notes = notes || ' | All ' || ? || ' required access documents submitted — full property access unlocked!'
       WHERE id = ?
     `).run(requiredDocs.length, lead.id);
-    db.prepare("UPDATE users SET fica_status = 'Submitted' WHERE id = ?").run(user.id);
+    db.prepare("UPDATE users SET fica_status = 'Submitted' WHERE id = ? AND role = 'tenant'").run(user.id);
   }
 
   res.json({
@@ -479,14 +530,14 @@ shareLinksRouter.post('/public/:token/submit-doc', (req, res) => {
 // Public: once full access is unlocked, prospect can request a viewing directly onto the agent's calendar
 shareLinksRouter.post('/public/:token/request-viewing', (req, res) => {
   const token = String(req.params.token || '').trim();
-  const { user_id, viewing_date, notes } = req.body as {
-    user_id?: number;
+  const { accessToken, viewing_date, notes } = req.body as {
+    accessToken?: string;
     viewing_date?: string;
     notes?: string;
   };
 
-  if (!user_id || !viewing_date) {
-    res.status(400).json({ error: 'Account and preferred viewing date/time are required.' });
+  if (!accessToken || !viewing_date) {
+    res.status(401).json({ error: 'Sign in through this invite before requesting a viewing.' });
     return;
   }
 
@@ -497,17 +548,17 @@ shareLinksRouter.post('/public/:token/request-viewing', (req, res) => {
     return;
   }
 
-  const requiredDocs = parseDocsJson(link.required_docs_json);
-  const submissions = db.prepare('SELECT doc_name FROM prospect_doc_submissions WHERE share_link_id = ? AND user_id = ?').all(Number(link.id), Number(user_id)) as Array<{ doc_name: string }>;
-  const submittedSet = new Set(submissions.map((s) => s.doc_name));
-  if (requiredDocs.filter((d) => submittedSet.has(d)).length < requiredDocs.length) {
-    res.status(403).json({ error: 'Please complete the required document checklist before requesting a viewing.' });
+  const user = loadShareAccount(db, Number(link.id), String(accessToken));
+  if (!user) {
+    res.status(401).json({ error: 'This invite session is not valid. Please register again.' });
     return;
   }
 
-  const user = db.prepare('SELECT id, name, email, phone FROM users WHERE id = ?').get(Number(user_id)) as { id: number; name: string; email: string; phone: string } | undefined;
-  if (!user) {
-    res.status(404).json({ error: 'User account not found.' });
+  const requiredDocs = parseDocsJson(link.required_docs_json);
+  const submissions = db.prepare('SELECT doc_name FROM prospect_doc_submissions WHERE share_link_id = ? AND user_id = ?').all(Number(link.id), user.id) as Array<{ doc_name: string }>;
+  const submittedSet = new Set(submissions.map((s) => s.doc_name));
+  if (requiredDocs.filter((d) => submittedSet.has(d)).length < requiredDocs.length) {
+    res.status(403).json({ error: 'Please complete the required document checklist before requesting a viewing.' });
     return;
   }
 

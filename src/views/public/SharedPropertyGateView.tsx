@@ -95,11 +95,8 @@ export function SharedPropertyGateView({
   token: string;
   onExitToPortal: () => void;
 }) {
-  const storageKey = `proppulse_invite_user_${token}`;
-  const [prospectUserId, setProspectUserId] = useState<number | null>(() => {
-    const saved = sessionStorage.getItem(storageKey);
-    return saved ? Number(saved) : null;
-  });
+  const storageKey = `proppulse_invite_access_${token}`;
+  const [accessToken, setAccessToken] = useState<string | null>(() => sessionStorage.getItem(storageKey));
 
   const [data, setData] = useState<ShareLinkPublicPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,11 +126,11 @@ export function SharedPropertyGateView({
   const [viewingNotes, setViewingNotes] = useState('');
   const [viewingBooked, setViewingBooked] = useState(false);
 
-  const loadInvite = useCallback(async (uid: number | null) => {
+  const loadInvite = useCallback(async (sessionToken: string | null) => {
     setLoading(true);
     setError('');
     try {
-      const qs = uid ? `?userId=${uid}` : '';
+      const qs = sessionToken ? `?accessToken=${encodeURIComponent(sessionToken)}` : '';
       const res = await fetch(`/api/share-links/public/${encodeURIComponent(token)}${qs}`);
       const json = await res.json();
       if (!res.ok) {
@@ -155,8 +152,8 @@ export function SharedPropertyGateView({
   }, [token]);
 
   useEffect(() => {
-    loadInvite(prospectUserId);
-  }, [loadInvite, prospectUserId]);
+    loadInvite(accessToken);
+  }, [loadInvite, accessToken]);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -172,13 +169,16 @@ export function SharedPropertyGateView({
       if (!res.ok) {
         throw new Error(json.error || 'Account registration failed');
       }
-      const newUid = Number(json.user.id);
-      sessionStorage.setItem(storageKey, String(newUid));
-      setProspectUserId(newUid);
+      const issued = String(json.accessToken || '');
+      if (!issued) {
+        throw new Error('Account registration did not return a session.');
+      }
+      sessionStorage.setItem(storageKey, issued);
+      setAccessToken(issued);
       setStatusBanner(
         `Welcome, ${regForm.full_name}! Your account has been created and you have been registered with ${data?.link.created_by_name || 'your agent'}. Complete the document checklist below to unlock full property access.`
       );
-      await loadInvite(newUid);
+      await loadInvite(issued);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
@@ -187,7 +187,7 @@ export function SharedPropertyGateView({
   }
 
   async function handleSubmitDoc(docName: string) {
-    if (!prospectUserId) return;
+    if (!accessToken) return;
     setSubmittingDoc(docName);
     setError('');
     try {
@@ -198,7 +198,7 @@ export function SharedPropertyGateView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: prospectUserId,
+          accessToken,
           doc_name: docName,
           file_name: chosenFile,
         }),
@@ -212,7 +212,7 @@ export function SharedPropertyGateView({
           'All required verification documents received! Full property details, exact address, access notes, and direct viewing booking are now unlocked.'
         );
       }
-      await loadInvite(prospectUserId);
+      await loadInvite(accessToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not upload document');
     } finally {
@@ -222,14 +222,14 @@ export function SharedPropertyGateView({
 
   async function handleRequestViewing(e: React.FormEvent) {
     e.preventDefault();
-    if (!prospectUserId) return;
+    if (!accessToken) return;
     setError('');
     try {
       const res = await fetch(`/api/share-links/public/${encodeURIComponent(token)}/request-viewing`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: prospectUserId,
+          accessToken,
           viewing_date: `${viewingDate} ${viewingTime}`,
           notes: viewingNotes,
         }),

@@ -652,12 +652,25 @@ export function seedAgencyPortal(db: DatabaseSync): void {
     `).run();
   }
 
-  // Ensure Annelize has clean branch & split defaults
-  db.prepare(`
-    UPDATE users
-    SET branch = 'Cape Town', agent_split_pct = 65, monthly_target = 10000, ffc_expiry_date = '2027-08-31'
-    WHERE LOWER(email) = 'annelize@proppulse.co.za'
-  `).run();
+  // Apply the demo agent's commercial terms only while she still has the column
+  // defaults. seedAgencyPortal runs on every startup, and an unconditional write
+  // here wiped a principal's later edits to her split, target, and FFC expiry.
+  const annelizeDefaults = db.prepare(`
+    SELECT agent_split_pct AS split, monthly_target AS target, ffc_expiry_date AS ffc
+    FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'
+  `).get() as { split: number; target: number; ffc: string } | undefined;
+  if (
+    annelizeDefaults
+    && Number(annelizeDefaults.split) === 60
+    && Number(annelizeDefaults.target) === 15000
+    && annelizeDefaults.ffc === '2026-12-31'
+  ) {
+    db.prepare(`
+      UPDATE users
+      SET branch = 'Cape Town', agent_split_pct = 65, monthly_target = 10000, ffc_expiry_date = '2027-08-31'
+      WHERE LOWER(email) = 'annelize@proppulse.co.za'
+    `).run();
+  }
 
   // Assign properties across Cape Town (Annelize) and Johannesburg (Thabo) if unassigned
   const annelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number } | undefined;
