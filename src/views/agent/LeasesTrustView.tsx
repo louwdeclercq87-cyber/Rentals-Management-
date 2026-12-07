@@ -1,25 +1,60 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { RefreshCw, Printer, AlertCircle, Landmark } from 'lucide-react';
+import { RefreshCw, Printer, AlertCircle, Landmark, Plus, Search } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, TabBar, Modal } from '../../components/ui.tsx';
 import { PrintableModal } from '../../components/PrintableModal.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
-import type { Lease } from '../../types.ts';
+import type { Lease, Property, User } from '../../types.ts';
 
 export function LeasesTrustView() {
   const { showToast } = useAuth();
   const [leases, setLeases] = useState<Lease[]>([]);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [tenants, setTenants] = useState<User[]>([]);
   const [tab, setTab] = useState('leases');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [renewLease, setRenewLease] = useState<Lease | null>(null);
   const [printLease, setPrintLease] = useState<Lease | null>(null);
+  const [showCreateLease, setShowCreateLease] = useState(false);
   const [proposedRent, setProposedRent] = useState('');
   const [proposedEnd, setProposedEnd] = useState('');
   const [executeNow, setExecuteNow] = useState(false);
 
+  const [newLeaseForm, setNewLeaseForm] = useState({
+    unit_id: '',
+    tenant_id: '',
+    lease_type: 'Fixed Term (CPA)',
+    start_date: '2027-01-01',
+    end_date: '2027-12-31',
+    monthly_rent: '18500',
+    escalation_pct: '8.0',
+    deposit_principal: '37000',
+    special_conditions: '',
+  });
+
   const loadData = useCallback(async () => {
-    const res = await apiFetch<{ leases: Lease[] }>('/api/leases');
-    setLeases(res.leases);
-  }, []);
+    const [lRes, pRes, pplRes] = await Promise.all([
+      apiFetch<{ leases: Lease[] }>('/api/leases'),
+      apiFetch<{ properties: Property[] }>('/api/properties'),
+      apiFetch<{ tenants: User[] }>('/api/communications/people'),
+    ]);
+    setLeases(lRes.leases);
+    setProperties(pRes.properties);
+    setTenants(pplRes.tenants);
+    const vacantUnits = pRes.properties.flatMap((p) => p.units.filter((u) => u.status !== 'Occupied'));
+    if (vacantUnits.length > 0 && !newLeaseForm.unit_id) {
+      setNewLeaseForm((prev) => ({
+        ...prev,
+        unit_id: String(vacantUnits[0].id),
+        monthly_rent: String(vacantUnits[0].market_rent),
+        deposit_principal: String(vacantUnits[0].deposit_required),
+      }));
+    }
+    if (pplRes.tenants.length > 0 && !newLeaseForm.tenant_id) {
+      setNewLeaseForm((prev) => ({ ...prev, tenant_id: String(pplRes.tenants[0].id) }));
+    }
+  }, [newLeaseForm.unit_id, newLeaseForm.tenant_id]);
 
   useEffect(() => {
     loadData();
@@ -58,16 +93,49 @@ export function LeasesTrustView() {
     await loadData();
   }
 
+  async function handleCreateLease(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const res = await apiFetch<{ lease_code: string }>('/api/leases', {
+        method: 'POST',
+        body: JSON.stringify(newLeaseForm),
+      });
+      showToast(`Created active lease ${res.lease_code} & marked unit Occupied.`);
+      setShowCreateLease(false);
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create lease', 'error');
+    }
+  }
+
+  const allUnits = properties.flatMap((p) => p.units.map((u) => ({ ...u, property_name: p.name })));
+  const filteredLeases = leases.filter((l) => {
+    if (statusFilter !== 'All' && l.status !== statusFilter) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return `${l.lease_code} ${l.unit_number} ${l.property_name} ${l.tenant_name} ${l.landlord_name}`.toLowerCase().includes(q);
+    }
+    return true;
+  });
+
   const totalPrincipal = leases.reduce((sum, l) => sum + l.deposit_principal, 0);
   const totalInterest = leases.reduce((sum, l) => sum + l.deposit_interest_accrued, 0);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-extrabold text-slate-900">Leases, CPA Renewals & Trust Deposits</h2>
-        <p className="text-sm text-slate-500">
-          Manage fixed-term & commercial leases, 40–80 business day CPA renewal notices, annual escalations, and Rental Housing Act interest-bearing trust deposits.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-extrabold text-slate-900">Leases, CPA Renewals & Trust Deposits</h2>
+          <p className="text-sm text-slate-500">
+            Manage residential CPA leases, 40–80 business day renewal notices, annual escalations, and Rental Housing Act interest-bearing trust deposits.
+          </p>
+        </div>
+        <button
+          onClick={() => setShowCreateLease(true)}
+          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs self-start"
+        >
+          <Plus className="w-4 h-4" /> Create Lease
+        </button>
       </div>
 
       <TabBar
@@ -80,20 +148,47 @@ export function LeasesTrustView() {
       />
 
       {tab === 'leases' ? (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-3.5 px-5">Lease / Unit</th>
-                <th className="py-3.5 px-4">Tenant & Landlord</th>
-                <th className="py-3.5 px-4">Term & Escalation</th>
-                <th className="py-3.5 px-4 text-right">Monthly Rent</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {leases.map((l) => (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search lease code, tenant, property, or landlord..."
+                className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['All', 'Active', 'Expiring Soon', 'Renewal Offered', 'Notice Given'].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                    statusFilter === st
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="py-3.5 px-5">Lease / Unit</th>
+                  <th className="py-3.5 px-4">Tenant & Landlord</th>
+                  <th className="py-3.5 px-4">Term & Escalation</th>
+                  <th className="py-3.5 px-4 text-right">Monthly Rent</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredLeases.map((l) => (
                 <tr key={l.id} className="hover:bg-slate-50/80">
                   <td className="py-4 px-5">
                     <p className="font-bold text-slate-900">{l.unit_number}, {l.property_name}</p>
@@ -146,7 +241,8 @@ export function LeasesTrustView() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -265,6 +361,89 @@ export function LeasesTrustView() {
           </div>
         )}
       </PrintableModal>
+
+      {/* Create New Lease Modal */}
+      <Modal open={showCreateLease} onClose={() => setShowCreateLease(false)} title="Create New Residential Lease">
+        <form onSubmit={handleCreateLease} className="space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Unit *</label>
+              <select
+                required
+                value={newLeaseForm.unit_id}
+                onChange={(e) => {
+                  const u = allUnits.find((x) => String(x.id) === e.target.value);
+                  setNewLeaseForm({
+                    ...newLeaseForm,
+                    unit_id: e.target.value,
+                    monthly_rent: u ? String(u.market_rent) : newLeaseForm.monthly_rent,
+                    deposit_principal: u ? String(u.deposit_required) : newLeaseForm.deposit_principal,
+                  });
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              >
+                {allUnits.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.property_name} — {u.unit_number} ({u.status} • {formatZAR(u.market_rent)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Tenant *</label>
+              <select
+                required
+                value={newLeaseForm.tenant_id}
+                onChange={(e) => setNewLeaseForm({ ...newLeaseForm, tenant_id: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              >
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name} ({t.email})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Lease Type</label>
+              <select value={newLeaseForm.lease_type} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, lease_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+                <option>Fixed Term (CPA)</option>
+                <option>Month-to-Month</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Start Date</label>
+              <input required type="date" value={newLeaseForm.start_date} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, start_date: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">End Date</label>
+              <input required type="date" value={newLeaseForm.end_date} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, end_date: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Monthly Rent (R)</label>
+              <input required type="number" value={newLeaseForm.monthly_rent} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, monthly_rent: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Trust Deposit (R)</label>
+              <input required type="number" value={newLeaseForm.deposit_principal} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, deposit_principal: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Escalation %</label>
+              <input type="number" step="0.5" value={newLeaseForm.escalation_pct} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, escalation_pct: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Special Conditions</label>
+            <textarea rows={2} value={newLeaseForm.special_conditions} onChange={(e) => setNewLeaseForm({ ...newLeaseForm, special_conditions: e.target.value })} placeholder="e.g. Pets approved; garden service included..." className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setShowCreateLease(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">Cancel</button>
+            <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Activate Lease</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

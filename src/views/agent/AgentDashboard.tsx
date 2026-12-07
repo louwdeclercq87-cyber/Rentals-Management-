@@ -169,7 +169,7 @@ export function AgentDashboard({ onNavigate }: { onNavigate: (view: string) => v
         <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900">Portfolio Asset Mix</h3>
-            <p className="text-xs text-slate-500 mb-5">Residential & Mixed-Use Commercial occupancy breakdown</p>
+            <p className="text-xs text-slate-500 mb-5">Residential houses, townhouses & apartments occupancy breakdown</p>
             <div className="space-y-4">
               {portfolioMix.map((item) => {
                 const pct = item.count > 0 ? Math.round((item.occupied / item.count) * 100) : 0;

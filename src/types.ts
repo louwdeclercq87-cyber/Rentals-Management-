@@ -1,4 +1,4 @@
-export type UserRole = 'agent' | 'landlord' | 'tenant';
+export type UserRole = 'agency' | 'agent' | 'landlord' | 'tenant';
 
 export interface User {
   id: number;
@@ -39,6 +39,8 @@ export interface PortalBadges {
   unpaidInvoices: number;
   unsignedInspections: number;
   pendingApplications: number;
+  activeLeads?: number;
+  upcomingViewings?: number;
 }
 
 export interface Unit {
@@ -105,6 +107,8 @@ export interface Property {
 export interface Application {
   id: number;
   unit_id: number;
+  lead_id?: number | null;
+  viewing_id?: number | null;
   property_id: number;
   unit_number: string;
   unit_type: string;
@@ -123,6 +127,11 @@ export interface Application {
   credit_score: number;
   fica_complete: number;
   viewing_date: string;
+  linked_viewing_date?: string | null;
+  viewing_status?: string | null;
+  viewing_interest_level?: string | null;
+  viewing_feedback?: string | null;
+  viewing_agent_name?: string | null;
   desired_move_in: string;
   proposed_lease_months: number;
   stage: 'New Inquiry' | 'Viewing Scheduled' | 'FICA & Credit Vetting' | 'Landlord Review' | 'Approved' | 'Onboarded' | 'Declined';
@@ -348,4 +357,329 @@ export interface VaultDocument {
   file_size: string;
   summary_content: string;
   uploaded_at: string;
+}
+
+export interface LeadViewingBrief {
+  id: number;
+  label: string;
+  viewing_date: string;
+  status: string;
+  interest_level: string;
+  application_id?: number | null;
+  application_stage?: string | null;
+}
+
+export interface Lead {
+  id: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  source: string;
+  status: 'New Lead' | 'Contacted' | 'Viewing Scheduled' | 'Shown Property' | 'Application Sent' | 'Converted' | 'Cold / Lost';
+  temperature: 'Hot' | 'Warm' | 'Cold';
+  budget_min: number;
+  budget_max: number;
+  preferred_area: string;
+  desired_move_in: string;
+  preferred_unit_id: number | null;
+  preferred_unit_number: string | null;
+  preferred_unit_rent: number | null;
+  preferred_property_id: number | null;
+  preferred_property_name: string | null;
+  next_follow_up: string;
+  notes: string;
+  created_at: string;
+  attended_viewings_count: number;
+  total_viewings_count: number;
+  last_shown_date: string | null;
+  docs_submitted_count?: number;
+  linked_application_id?: number | null;
+  linked_application_stage?: string | null;
+  viewings: LeadViewingBrief[];
+}
+
+export interface PropertyViewing {
+  id: number;
+  lead_id: number | null;
+  application_id?: number | null;
+  linked_application_id?: number | null;
+  application_stage?: string | null;
+  application_credit_score?: number | null;
+  lead_name: string;
+  lead_phone: string;
+  lead_email: string;
+  lead_status: string;
+  lead_temperature?: 'Hot' | 'Warm' | 'Cold';
+  lead_source: string;
+  is_linked_lead?: number;
+  property_id: number;
+  property_name: string;
+  street_address?: string;
+  suburb: string;
+  city: string;
+  unit_id: number | null;
+  unit_number: string | null;
+  unit_type: string | null;
+  market_rent: number | null;
+  agent_name: string;
+  viewing_date: string;
+  status: 'Scheduled' | 'Attended' | 'No-Show' | 'Cancelled' | 'Rescheduled';
+  interest_level: 'Hot' | 'Warm' | 'Cold' | 'Lukewarm' | 'Not Interested' | 'Pending';
+  feedback: string;
+  follow_up_action: string;
+  created_at: string;
+}
+
+
+export interface AgencySettings {
+  id: number;
+  agency_name: string;
+  trading_as: string;
+  ppra_ffc_number: string;
+  ppra_ffc_expiry: string;
+  vat_number: string;
+  trust_bank_name: string;
+  trust_account_number: string;
+  default_commission_pct: number;
+  default_escalation_pct: number;
+  default_auto_approve_limit: number;
+  headquarters: string;
+  principal_email: string;
+  updated_at: string;
+}
+
+export interface AgencyAgentMetric {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  ffc_number: string;
+  avatar_initials: string;
+  branch: string;
+  agent_split_pct: number;
+  monthly_target: number;
+  ffc_expiry_date: string;
+  property_count: number;
+  unit_count: number;
+  occupied_units: number;
+  managed_rent_roll: number;
+  gross_monthly_commission: number;
+  agent_payout: number;
+  agency_retained: number;
+  target_attainment_pct: number;
+  showings_completed: number;
+}
+
+export interface AgencyOverviewData {
+  settings: AgencySettings;
+  kpis: {
+    totalProperties: number;
+    totalUnits: number;
+    occupiedUnits: number;
+    occupancyRate: number;
+    landlordCount: number;
+    tenantCount: number;
+    activeAgentCount: number;
+    activeRentRoll: number;
+    decBilled: number;
+    decCollected: number;
+    collectionRate: number;
+    arrearsTotal: number;
+    trustPrincipal: number;
+    trustInterest: number;
+    trustTotal: number;
+    decCommissionExclVat: number;
+    decCommissionVat: number;
+    decCommissionInclVat: number;
+    projectedAgentPayouts: number;
+    projectedAgencyRetained: number;
+  };
+  revenueTrend: Array<{
+    period: string;
+    gross_collected: number;
+    agency_fee_excl_vat: number;
+    agency_fee_incl_vat: number;
+    landlord_payouts: number;
+  }>;
+  agents: AgencyAgentMetric[];
+  properties: Array<{
+    id: number;
+    name: string;
+    category: string;
+    suburb: string;
+    city: string;
+    province: string;
+    commission_pct: number;
+    assigned_agent_id: number | null;
+    landlord_name: string;
+    landlord_entity: string;
+    assigned_agent_name: string | null;
+    assigned_agent_branch: string | null;
+    total_units: number;
+    occupied_units: number;
+    rent_roll: number;
+  }>;
+  trustLedger: Array<{
+    id: number;
+    lease_code: string;
+    trust_account_ref: string;
+    deposit_principal: number;
+    deposit_interest_rate: number;
+    deposit_interest_accrued: number;
+    start_date: string;
+    end_date: string;
+    status: string;
+    unit_number: string;
+    property_name: string;
+    tenant_name: string;
+    landlord_name: string;
+  }>;
+  cocRisks: Array<{
+    id: number;
+    cert_type: string;
+    certificate_number: string;
+    expiry_date: string;
+    status: string;
+    property_name: string;
+    city: string;
+  }>;
+  ffcRisks: Array<{
+    agent_id: number;
+    agent_name: string;
+    ffc_number: string;
+    ffc_expiry_date: string;
+    branch: string;
+  }>;
+  leadStats: {
+    total_leads: number;
+    hot_leads: number;
+    cold_leads: number;
+    upcoming_viewings: number;
+    completed_viewings: number;
+  };
+}
+
+export interface SocialAccount {
+  id: number;
+  platform: 'Instagram' | 'Facebook' | 'LinkedIn' | 'TikTok' | 'WhatsApp Business' | 'Property24';
+  handle: string;
+  page_name: string;
+  profile_url: string;
+  followers_count: number;
+  status: 'Connected' | 'Disconnected';
+  connected_at: string;
+}
+
+export interface MarketingPost {
+  id: number;
+  property_id: number;
+  unit_id: number | null;
+  property_name: string;
+  suburb: string;
+  city: string;
+  property_category: string;
+  unit_number: string | null;
+  unit_type: string | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  parking_bays: number | null;
+  size_sqm: number | null;
+  market_rent: number | null;
+  unit_status: string | null;
+  title: string;
+  caption: string;
+  hashtags: string;
+  cta_label: string;
+  platforms: string[];
+  banner_theme: 'emerald' | 'indigo' | 'amber' | 'slate';
+  status: 'Draft' | 'Scheduled' | 'Published';
+  scheduled_for: string;
+  published_at: string;
+  reach_count: number;
+  clicks_count: number;
+  inquiries_count: number;
+  created_by: string;
+  created_at: string;
+}
+
+export interface AgentWorkLog {
+  id: number;
+  agent_id: number | null;
+  agent_name: string;
+  property_id: number | null;
+  property_name: string | null;
+  suburb: string | null;
+  city: string | null;
+  landlord_id: number | null;
+  landlord_name: string | null;
+  landlord_entity: string | null;
+  unit_id: number | null;
+  unit_number: string | null;
+  work_type: string;
+  title: string;
+  description: string;
+  outcome: string;
+  hours_spent: number;
+  work_date: string;
+  visible_to_landlord: number;
+  featured: number;
+  created_at: string;
+}
+
+export interface PropertyShareLink {
+  id: number;
+  token: string;
+  property_id: number;
+  property_name: string;
+  suburb: string;
+  city: string;
+  street_address: string;
+  unit_id: number | null;
+  unit_number: string | null;
+  unit_type: string | null;
+  market_rent: number | null;
+  created_by_name: string;
+  recipient_name: string;
+  recipient_email: string;
+  recipient_phone: string;
+  custom_message: string;
+  required_docs: string[];
+  clicks_count: number;
+  registrations_count: number;
+  created_at: string;
+}
+
+export interface AgentPersonalForm {
+  id: number;
+  created_by_agent_id: number;
+  target_user_id: number;
+  target_role: 'tenant' | 'landlord';
+  target_user_name: string;
+  target_user_email: string;
+  target_user_phone: string;
+  target_entity_name: string;
+  title: string;
+  category: string;
+  file_name: string;
+  file_size: string;
+  form_content: string;
+  tags: string;
+  created_at: string;
+}
+
+export interface AgencyForm {
+  id: number;
+  uploaded_by_user_id: number;
+  uploaded_by_name: string;
+  title: string;
+  category: string;
+  audience: string;
+  version: string;
+  file_name: string;
+  file_size: string;
+  description: string;
+  form_content: string;
+  is_mandatory: number;
+  download_count: number;
+  created_at: string;
 }

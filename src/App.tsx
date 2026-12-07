@@ -2,10 +2,21 @@ import { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { Layout } from './components/Layout.tsx';
+import { SharedPropertyGateView } from './views/public/SharedPropertyGateView.tsx';
+
+// Agency Principal Views
+import { AgencyDashboard } from './views/agency/AgencyDashboard.tsx';
+import { AgencyTeamView } from './views/agency/AgencyTeamView.tsx';
+import { AgencyTrustRevenueView } from './views/agency/AgencyTrustRevenueView.tsx';
+import { AgencySettingsView } from './views/agency/AgencySettingsView.tsx';
 
 // Agent Views
 import { AgentDashboard } from './views/agent/AgentDashboard.tsx';
 import { PropertiesView } from './views/agent/PropertiesView.tsx';
+import { AgentWorkView } from './views/agent/AgentWorkView.tsx';
+import { MarketingView } from './views/agent/MarketingView.tsx';
+import { ViewingCalendarView } from './views/agent/ViewingCalendarView.tsx';
+import { LeadsViewingsView } from './views/agent/LeadsViewingsView.tsx';
 import { ApplicationsView } from './views/agent/ApplicationsView.tsx';
 import { LeasesTrustView } from './views/agent/LeasesTrustView.tsx';
 import { FinancialsView } from './views/agent/FinancialsView.tsx';
@@ -13,6 +24,7 @@ import { MaintenanceView } from './views/agent/MaintenanceView.tsx';
 import { InspectionsView } from './views/agent/InspectionsView.tsx';
 import { PeopleDirectoryView } from './views/agent/PeopleDirectoryView.tsx';
 import { CommsDocsView } from './views/agent/CommsDocsView.tsx';
+import { FormsLibraryView } from './views/agent/FormsLibraryView.tsx';
 
 // Landlord Views
 import { LandlordDashboard } from './views/landlord/LandlordDashboard.tsx';
@@ -31,10 +43,28 @@ import { TenantCommsDocs } from './views/tenant/TenantCommsDocs.tsx';
 export function App() {
   const { user, loading } = useAuth();
   const [activeView, setActiveView] = useState('dashboard');
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('invite');
+  });
 
   useEffect(() => {
     setActiveView('dashboard');
   }, [user?.id]);
+
+  if (inviteToken) {
+    return (
+      <SharedPropertyGateView
+        token={inviteToken}
+        onExitToPortal={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('invite');
+          window.history.replaceState({}, '', url.pathname);
+          setInviteToken(null);
+        }}
+      />
+    );
+  }
 
   if (loading) {
     return (
@@ -49,12 +79,47 @@ export function App() {
   }
 
   function renderContent() {
+    if (user!.role === 'agency') {
+      switch (activeView) {
+        case 'team':
+          return <AgencyTeamView />;
+        case 'trust':
+          return <AgencyTrustRevenueView />;
+        case 'settings':
+          return <AgencySettingsView />;
+        case 'properties':
+          return <PropertiesView />;
+        case 'work':
+          return <AgentWorkView />;
+        case 'financials':
+          return <FinancialsView />;
+        case 'calendar':
+          return <ViewingCalendarView onNavigate={setActiveView} />;
+        case 'leads':
+          return <LeadsViewingsView onNavigate={setActiveView} />;
+        case 'marketing':
+          return <MarketingView />;
+        case 'forms':
+          return <FormsLibraryView />;
+        default:
+          return <AgencyDashboard onNavigate={setActiveView} />;
+      }
+    }
+
     if (user!.role === 'agent') {
       switch (activeView) {
         case 'properties':
           return <PropertiesView />;
+        case 'work':
+          return <AgentWorkView />;
+        case 'marketing':
+          return <MarketingView />;
+        case 'calendar':
+          return <ViewingCalendarView onNavigate={setActiveView} />;
+        case 'leads':
+          return <LeadsViewingsView onNavigate={setActiveView} />;
         case 'applications':
-          return <ApplicationsView />;
+          return <ApplicationsView onNavigate={setActiveView} />;
         case 'leases':
           return <LeasesTrustView />;
         case 'financials':
@@ -65,6 +130,8 @@ export function App() {
           return <InspectionsView />;
         case 'people':
           return <PeopleDirectoryView />;
+        case 'forms':
+          return <FormsLibraryView />;
         case 'comms':
           return <CommsDocsView />;
         default:

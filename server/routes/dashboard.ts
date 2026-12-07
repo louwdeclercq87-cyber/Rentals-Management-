@@ -99,25 +99,6 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
       });
     }
 
-    const expiringCocs = db.prepare(`
-      SELECT c.id, c.cert_type, c.expiry_date, c.status, p.name AS property_name
-      FROM compliance_certificates c
-      JOIN properties p ON p.id = c.property_id
-      WHERE c.status IN ('Expired', 'Expiring Soon')
-      ORDER BY c.expiry_date ASC
-    `).all() as Array<Record<string, unknown>>;
-
-    for (const coc of expiringCocs) {
-      urgentActions.push({
-        id: `coc-${coc.id}`,
-        severity: coc.status === 'Expired' ? 'critical' : 'warning',
-        category: 'Compliance',
-        title: `${coc.cert_type} — ${coc.property_name}`,
-        subtitle: `${coc.status} (Expiry: ${coc.expiry_date})`,
-        targetView: 'properties',
-      });
-    }
-
     const expiringLeases = db.prepare(`
       SELECT l.lease_code, l.end_date, l.status, u.name AS tenant_name, un.unit_number, p.name AS property_name
       FROM leases l

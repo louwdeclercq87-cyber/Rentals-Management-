@@ -48,10 +48,10 @@ export function seedDatabase(db: DatabaseSync): void {
   ).lastInsertRowid);
 
   const dawidId = Number(insertUser.run(
-    'tenant', 'Dawid Smit', 'dawid@capeartisanroasters.co.za', 'demo123', '+27 79 884 1205',
-    '2021/339102/07', 'Verified', 'DS',
-    'Cape Artisan Roasters (Pty) Ltd', '4120298311', 'Absa Business', '**** 1184', 0, 0,
-    'Cape Artisan Roasters (Pty) Ltd', 145000, 'Annette Smit', '+27 79 884 1206'
+    'tenant', 'Dawid & Annette Smit', 'dawid.smit@gmail.com', 'demo123', '+27 79 884 1205',
+    '8605145182084', 'Verified', 'DS',
+    '', '', 'Absa', '**** 1184', 0, 0,
+    'Cape Logistics Group (Operations Manager)', 76000, 'Annette Smit', '+27 79 884 1206'
   ).lastInsertRowid);
 
   const siphoId = Number(insertUser.run(
@@ -69,10 +69,10 @@ export function seedDatabase(db: DatabaseSync): void {
   ).lastInsertRowid);
 
   const johanId = Number(insertUser.run(
-    'tenant', 'Johan & Carla Steyn', 'accounts@steyndesign.co.za', 'demo123', '+27 83 221 7740',
-    '2020/774123/07', 'Verified', 'JS',
-    'Steyn Architecture Studio (Pty) Ltd', '4910283741', 'FNB Business', '**** 2044', 0, 0,
-    'Steyn Architecture Studio', 110000, 'Carla Steyn', '+27 83 221 7741'
+    'tenant', 'Johan & Carla Steyn', 'johan.steyn@outlook.co.za', 'demo123', '+27 83 221 7740',
+    '8908115422083', 'Verified', 'JS',
+    '', '', 'FNB', '**** 2044', 0, 0,
+    'Steyn Civil Engineering (Senior Engineer)', 84000, 'Carla Steyn', '+27 83 221 7741'
   ).lastInsertRowid);
 
   // Properties
@@ -90,9 +90,9 @@ export function seedDatabase(db: DatabaseSync): void {
   ).lastInsertRowid);
 
   const foundryId = Number(insertProp.run(
-    hendrikId, 'Foundry Exchange', 'Mixed-Use', '118 Albert Road', 'Woodstock', 'Cape Town', 'Western Cape', '7925',
-    'CCT-20938110', 'Foundry Precinct CID & Trustees', 5200, 8.5,
-    '24/7 security gate; loading bay access via Barron Street roller shutter.'
+    hendrikId, 'Foundry Residential Lofts', 'Residential', '118 Albert Road', 'Woodstock', 'Cape Town', 'Western Cape', '7925',
+    'CCT-20938110', 'Foundry Lofts Body Corporate', 3800, 8.5,
+    '24/7 security gate; underground residential parking access via Barron Street.'
   ).lastInsertRowid);
 
   const oakwoodId = Number(insertProp.run(
@@ -119,9 +119,9 @@ export function seedDatabase(db: DatabaseSync): void {
   const u204 = Number(insertUnit.run(bayviewId, 'Apt 204', 'Apartment', 2, 1.5, 1, 82, 16800, 33600, 'Occupied', 'Prepaid Meter', 'Municipal Billed', 'Bright north-facing 2-bed apartment near promenade').lastInsertRowid);
   const u102 = Number(insertUnit.run(bayviewId, 'Apt 102', 'Apartment', 1, 1, 1, 58, 13900, 27800, 'Vacant', 'Prepaid Meter', 'Municipal Billed', 'Modern 1-bed lock-up-and-go steps from Sea Point Promenade').lastInsertRowid);
 
-  const uG01 = Number(insertUnit.run(foundryId, 'Shop G01', 'Commercial Retail', 0, 2, 3, 145, 32000, 64000, 'Occupied', '3-Phase Metered', 'Metered Recovery', 'Double-volume corner retail & roastery space with street frontage').lastInsertRowid);
-  const u102F = Number(insertUnit.run(foundryId, 'Office 102', 'Commercial Office', 0, 2, 4, 118, 19500, 39000, 'Occupied', 'Metered Recovery', 'Metered Recovery', 'Industrial-chic studio office with fibre & backup inverter').lastInsertRowid);
-  const u205F = Number(insertUnit.run(foundryId, 'Loft 205', 'Apartment', 1, 1, 1, 72, 15200, 30400, 'Under Application', 'Prepaid Meter', 'Metered Recovery', 'New York-style mixed-use live/work loft').lastInsertRowid);
+  const uG01 = Number(insertUnit.run(foundryId, 'Loft 101', 'Apartment', 2, 2, 2, 108, 22500, 45000, 'Occupied', 'Prepaid Meter', 'Municipal Billed', 'Double-volume 2-bed residential loft with Table Mountain views').lastInsertRowid);
+  const u102F = Number(insertUnit.run(foundryId, 'Loft 104', 'Apartment', 2, 2, 2, 96, 19500, 39000, 'Occupied', 'Prepaid Meter', 'Municipal Billed', 'Sunny 2-bed residential loft apartment with fibre & backup inverter').lastInsertRowid);
+  const u205F = Number(insertUnit.run(foundryId, 'Loft 205', 'Apartment', 1, 1, 1, 72, 15200, 30400, 'Under Application', 'Prepaid Meter', 'Municipal Billed', 'New York-style 1-bed residential loft apartment').lastInsertRowid);
 
   const uV4 = Number(insertUnit.run(oakwoodId, 'Villa 4', 'Townhouse', 3, 2.5, 2, 185, 24000, 48000, 'Occupied', 'Prepaid Meter', 'Municipal Billed', '3-bed cluster villa with private garden & solar backup').lastInsertRowid);
   const uV9 = Number(insertUnit.run(oakwoodId, 'Villa 9', 'Townhouse', 3, 2.5, 2, 190, 25500, 51000, 'Under Application', 'Prepaid Meter', 'Municipal Billed', 'Corner garden cluster near Bryanston Country Club').lastInsertRowid);
@@ -137,8 +137,8 @@ export function seedDatabase(db: DatabaseSync): void {
   `);
   insertCoc.run(bayviewId, u301, 'Electrical COC', 'ECOC-WC-98412', 'Table Bay Electrical (Reg #ECSA-4412)', '2025-01-15', '2027-01-15', 'Expiring Soon', 'Renewal booked for early Jan 2027 ahead of lease extension.');
   insertCoc.run(bayviewId, u301, 'Water/Plumbing COC', 'WCOC-CCT-77102', 'CapeFlow Plumbing Services', '2025-01-18', '2028-01-18', 'Valid', 'City of Cape Town transfer/rental plumbing compliance verified.');
-  insertCoc.run(foundryId, uG01, 'Fire Safety COC', 'FS-CPT-3109', 'FireGuard Western Cape', '2024-11-10', '2026-11-10', 'Expired', 'Annual extinguisher & suppression service overdue — urgent renewal required.');
-  insertCoc.run(foundryId, uG01, 'Gas COC', 'GCOC-SAQCC-5519', 'Peninsula Gas Safe', '2025-06-01', '2027-06-01', 'Valid', 'Commercial roaster gas line certified.');
+  insertCoc.run(foundryId, uG01, 'Electrical COC', 'ECOC-CPT-3109', 'Table Bay Electrical', '2024-11-10', '2026-11-10', 'Expired', '2-year residential Electrical COC overdue — renewal inspection booked.');
+  insertCoc.run(foundryId, uG01, 'Gas COC', 'GCOC-SAQCC-5519', 'Peninsula Gas Safe', '2025-06-01', '2027-06-01', 'Valid', 'Residential kitchen gas hob & geyser line certified.');
   insertCoc.run(oakwoodId, uV4, 'Electrical COC', 'ECOC-GP-66201', 'Highveld Sparks Electrical', '2025-03-10', '2027-03-10', 'Valid', 'Includes 5kVA Sunsynk inverter changeover compliance.');
   insertCoc.run(jacarandaId, uMain, 'Electrical COC', 'ECOC-GP-44108', 'JHB North Electrical', '2024-12-20', '2026-12-20', 'Expiring Soon', 'Due this month; electric fence COC also scheduled.');
 
@@ -194,15 +194,15 @@ export function seedDatabase(db: DatabaseSync): void {
   ).lastInsertRowid);
 
   const l3 = Number(insertLease.run(
-    'LSE-2025-G01', uG01, dawidId, hendrikId, 'Commercial Lease', '2025-06-01', '2028-05-31',
-    32000, 8.5, 1, 64000, 6.50, 6240.00, 'PP-TR-G01-FE', 'Active',
-    null, null, 'Commercial 3-year lease; tenant responsible for internal extraction hood & grease trap servicing.'
+    'LSE-2025-L101', uG01, dawidId, hendrikId, 'Fixed Term (CPA)', '2025-06-01', '2027-05-31',
+    22500, 8.0, 1, 45000, 6.25, 4218.75, 'PP-TR-L101-FL', 'Active',
+    null, null, 'Standard residential CPA lease; 2 undercover bays included, small cat approved by Trustees.'
   ).lastInsertRowid);
 
   const l4 = Number(insertLease.run(
-    'LSE-2026-102F', u102F, johanId, hendrikId, 'Commercial Lease', '2026-03-01', '2028-02-28',
-    19500, 8.0, 1, 39000, 6.50, 1901.25, 'PP-TR-102-FE', 'Active',
-    null, null, 'Includes 4 covered bays and 100Mbps fibre backbone.'
+    'LSE-2026-L104', u102F, johanId, hendrikId, 'Fixed Term (CPA)', '2026-03-01', '2028-02-28',
+    19500, 8.0, 1, 39000, 6.25, 1828.13, 'PP-TR-L104-FL', 'Active',
+    null, null, 'Includes 2 covered residential bays and 100Mbps fibre connection.'
   ).lastInsertRowid);
 
   const l5 = Number(insertLease.run(
@@ -234,8 +234,8 @@ export function seedDatabase(db: DatabaseSync): void {
   const activeLeaseConfigs = [
     { leaseId: l1, tenantId: liamId, code: '301', rent: 18500, elec: 0, water: 420, refuse: 310 },
     { leaseId: l2, tenantId: priyaId, code: '204', rent: 16800, elec: 0, water: 360, refuse: 310 },
-    { leaseId: l3, tenantId: dawidId, code: 'G01', rent: 32000, elec: 3850, water: 980, refuse: 650 },
-    { leaseId: l4, tenantId: johanId, code: '102F', rent: 19500, elec: 1420, water: 390, refuse: 410 },
+    { leaseId: l3, tenantId: dawidId, code: 'L101', rent: 22500, elec: 0, water: 520, refuse: 340 },
+    { leaseId: l4, tenantId: johanId, code: 'L104', rent: 19500, elec: 0, water: 440, refuse: 320 },
     { leaseId: l5, tenantId: thandiweId, code: 'V4', rent: 24000, elec: 0, water: 640, refuse: 480 },
     { leaseId: l6, tenantId: siphoId, code: 'JC1', rent: 21500, elec: 1680, water: 590, refuse: 440 },
   ];
@@ -253,7 +253,7 @@ export function seedDatabase(db: DatabaseSync): void {
 
       // Realistic open/arrears scenarios in Nov & Dec 2026
       if (period === '2026-11' && cfg.tenantId === dawidId) {
-        paid = 24000;
+        paid = 15000;
         status = 'Overdue';
         arrearsStage = '7-Day Demand Sent';
       } else if (period === '2026-12') {
@@ -295,14 +295,14 @@ export function seedDatabase(db: DatabaseSync): void {
     const pShort = period.replace('-', '');
     // Hendrik Botha (l1 + l2 + l3 + l4)
     const hendrikGross = period === '2026-11'
-      ? (18500 + 730) + (16800 + 670) + 24000 + (19500 + 2220)
+      ? (18500 + 730) + (16800 + 670) + 15000 + (19500 + 760)
       : period === '2026-12'
-      ? (18500 + 730) + (16800 + 670) + (19500 + 2220)
-      : (18500 + 730) + (16800 + 670) + (32000 + 5480) + (19500 + 2220);
+      ? (18500 + 730) + (16800 + 670) + (19500 + 760)
+      : (18500 + 730) + (16800 + 670) + (22500 + 860) + (19500 + 760);
     const hFee = Math.round(hendrikGross * 0.085 * 100) / 100;
     const hVat = Math.round(hFee * 0.15 * 100) / 100;
     const hMaint = period === '2026-10' ? 1850 : 0;
-    const hLevy = 8650;
+    const hLevy = 7250;
     const hNet = Math.round((hendrikGross - hFee - hVat - hMaint - hLevy) * 100) / 100;
     const isDec = period === '2026-12';
     insertStmt.run(
@@ -310,7 +310,7 @@ export function seedDatabase(db: DatabaseSync): void {
       isDec ? 'Pending Payout' : 'Paid Out',
       isDec ? '' : `${period}-06`,
       isDec ? '' : `FNB-EFT-HB-${pShort}`,
-      isDec ? 'Awaiting Shop G01 December rent clearance before final sweep.' : 'Monthly rental remittance settled to Botha Property Trust.'
+      isDec ? 'Awaiting Loft 101 December rent clearance before final sweep.' : 'Monthly rental remittance settled to Botha Property Trust.'
     );
 
     // Naledi Khumalo (l5 + l6)
@@ -337,7 +337,7 @@ export function seedDatabase(db: DatabaseSync): void {
   const cPlumb = Number(insertContractor.run('CapeFlow Plumbing & Geysers', 'Gavin Jacobs', 'Plumbing & Geysers', '+27 82 334 9001', 'dispatch@capeflow.co.za', 650, 4.9, 1).lastInsertRowid);
   const cElec = Number(insertContractor.run('Highveld Sparks Electrical', 'Ruan Pretorius', 'Electrical & Solar', '+27 83 771 2040', 'jobs@highveldsparks.co.za', 700, 4.8, 1).lastInsertRowid);
   const cBuild = Number(insertContractor.run('UrbanCraft Waterproofing & Paint', 'Sizwe Dlamini', 'Waterproofing & General', '+27 72 609 4412', 'quotes@urbancraft.co.za', 500, 4.7, 1).lastInsertRowid);
-  const cHvac = Number(insertContractor.run('Atlantic Air & Extraction', 'Marco Rossi', 'HVAC & Commercial', '+27 82 889 1122', 'service@atlanticair.co.za', 850, 4.9, 1).lastInsertRowid);
+  const cHvac = Number(insertContractor.run('Atlantic Air & Appliances', 'Marco Rossi', 'Aircon & Appliances', '+27 82 889 1122', 'service@atlanticair.co.za', 850, 4.9, 1).lastInsertRowid);
   const cLock = Number(insertContractor.run('MetroSafe Locksmiths & Access', 'Kevin Naicker', 'Security & Locks', '+27 79 441 8870', 'help@metrosafe.co.za', 550, 4.6, 1).lastInsertRowid);
 
   // Maintenance Tickets
@@ -374,11 +374,11 @@ export function seedDatabase(db: DatabaseSync): void {
   // Ticket 3: Reported (New from Tenant Dawid)
   insertTicket.run(
     'MNT-2026-105', uG01, dawidId, null,
-    'Roller Shutter Motor Slipping on Delivery Bay',
-    'Rear loading bay electric shutter stops halfway when closing; manual override chain needed.',
+    'Basement Garage Door Motor & Remote Sensor Fault',
+    'Automated residential garage door stops halfway when closing; manual release needed.',
     'Security & Locks', 'High', 'Reported',
     null, '', 'Not Required', '', null, 'Landlord', '',
-    'Roastery open 06:30–16:00 Mon–Fri.', '2026-12-03 16:10:00', ''
+    'Tenant works from home Tue/Thu or leave keys with building concierge.', '2026-12-03 16:10:00', ''
   );
 
   // Ticket 4: Completed (Hendrik Oct)
@@ -473,12 +473,12 @@ export function seedDatabase(db: DatabaseSync): void {
 
   // Thread with Landlord Hendrik
   insertMsg.run(
-    'Shop G01 December Arrears & Bayview Renewal', hendrikId, agentId, foundryId,
-    'Hi Hendrik, quick update: we sent Liam O’Connor the 8% renewal offer for Apt 301 (R 19,980/mo). Also, Cape Artisan Roasters (Shop G01) still has R 13,480 outstanding from November — we issued a 7-Day Demand Notice.',
+    'Loft 101 December Arrears & Bayview Renewal', hendrikId, agentId, foundryId,
+    'Hi Hendrik, quick update: we sent Liam O’Connor the 8% renewal offer for Apt 301 (R 19,980/mo). Also, Dawid & Annette Smit (Loft 101) still have R 8,360 outstanding from November — we issued a 7-Day Demand Notice.',
     1, 1, '2026-12-02 09:15:00'
   );
   insertMsg.run(
-    'Shop G01 December Arrears & Bayview Renewal', hendrikId, hendrikId, foundryId,
+    'Loft 101 December Arrears & Bayview Renewal', hendrikId, hendrikId, foundryId,
     'Thanks Annelize. Please keep me posted if Dawid submits a payment plan by Friday, and thanks for getting the Bayview renewal offer out early.',
     0, 1, '2026-12-02 11:40:00'
   );
@@ -544,9 +544,9 @@ export function seedDatabase(db: DatabaseSync): void {
     '2025-04-22 10:30:00'
   );
   insertDoc.run(
-    'Commercial Lease — Shop G01 Foundry Exchange', 'Lease Agreement', foundryId, l3, dawidId, 'both',
-    'LSE-2025-G01_CapeArtisanRoasters.pdf', '2.1 MB',
-    'COMMERCIAL PREMISES LEASE\nPremises: Shop G01, Foundry Exchange, 118 Albert Road, Woodstock\nTenant: Cape Artisan Roasters (Pty) Ltd (Reg 2021/339102/07)\nTerm: 36 Months (2025-06-01 to 2028-05-31) | Escalation: 8.5%\nRental: R 32,000.00/mo excl. metered utilities.',
+    'Signed Lease Agreement — Loft 101 Foundry Residential Lofts', 'Lease Agreement', foundryId, l3, dawidId, 'both',
+    'LSE-2025-L101_Dawid_Smit.pdf', '1.5 MB',
+    'RESIDENTIAL LEASE AGREEMENT (CPA COMPLIANT)\nPremises: Loft 101, Foundry Residential Lofts, 118 Albert Road, Woodstock\nTenant: Dawid & Annette Smit (ID 8605145182084)\nTerm: 24 Months (2025-06-01 to 2027-05-31) | Escalation: 8.0%\nRental: R 22,500.00/mo | Deposit Held in Trust: R 45,000.00.',
     '2025-05-20 16:00:00'
   );
   insertDoc.run(
@@ -579,4 +579,673 @@ export function seedDatabase(db: DatabaseSync): void {
     'PROPERTY PRACTITIONERS REGULATORY AUTHORITY\nEntity: PropPulse Property Management (Pty) Ltd\nFFC Number: FFC-2026-88412 | Valid through 31 Dec 2026\nTrust Account Audited by Mazars SA.',
     '2026-01-02 08:00:00'
   );
+
+  seedLeadsAndViewings(db);
+  seedAgencyPortal(db);
+  seedAdditionalResidentialHouses(db);
+  seedResidentialHouseLandlords(db);
+  seedMarketingData(db);
+  seedAgentWorkLogs(db);
+  seedFormsDatabases(db);
+}
+
+export function seedAgencyPortal(db: DatabaseSync): void {
+  // Ensure singleton agency_settings row
+  const settingsRow = db.prepare('SELECT COUNT(*) AS c FROM agency_settings').get() as { c: number };
+  if (settingsRow.c === 0) {
+    db.prepare(`
+      INSERT INTO agency_settings (
+        id, agency_name, trading_as, ppra_ffc_number, ppra_ffc_expiry, vat_number,
+        trust_bank_name, trust_account_number, default_commission_pct, default_escalation_pct,
+        default_auto_approve_limit, headquarters, principal_email
+      ) VALUES (
+        1, 'PropPulse Property Management (Pty) Ltd', 'PropPulse SA', 'FFC-2026-88412', '2026-12-31',
+        '4091827364', 'First National Bank (FNB)', '6289-4410-7741 (Sec 54 Trust)', 8.5, 8.0, 2500.0,
+        'Cape Town & Johannesburg', 'pieter@proppulse.co.za'
+      )
+    `).run();
+  }
+
+  // Ensure Agency Principal user exists
+  const agencyUser = db.prepare("SELECT id FROM users WHERE role = 'agency' LIMIT 1").get() as { id: number } | undefined;
+  if (!agencyUser) {
+    db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, tax_reference, bank_name, bank_account_masked, branch, agent_split_pct, monthly_target, ffc_expiry_date
+      ) VALUES (
+        'agency', 'Pieter van Wyk', 'pieter@proppulse.co.za', 'demo123', '+27 82 555 0100',
+        'FFC-PRIN-2026-001', 'Verified', 'PW',
+        'PropPulse Property Management (Pty) Ltd', '9045123456', 'FNB Trust Account', '**** 7741',
+        'National HQ', 100, 0, '2027-12-31'
+      )
+    `).run();
+  }
+
+  // Ensure additional team agents exist for multi-agent agency oversight
+  const existingThabo = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'thabo@proppulse.co.za'").get() as { id: number } | undefined;
+  let thaboId = existingThabo?.id;
+  if (!thaboId) {
+    thaboId = Number(db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date
+      ) VALUES (
+        'agent', 'Thabo Mthembu', 'thabo@proppulse.co.za', 'demo123', '+27 83 555 0202',
+        'FFC-2026-90211', 'Verified', 'TM',
+        'PropPulse Johannesburg Branch', 'Johannesburg', 55, 8000, '2027-06-30'
+      )
+    `).run().lastInsertRowid);
+  }
+
+  const existingMarelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'marelize@proppulse.co.za'").get() as { id: number } | undefined;
+  if (!existingMarelize) {
+    db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date
+      ) VALUES (
+        'agent', 'Marelize Joubert', 'marelize@proppulse.co.za', 'demo123', '+27 72 555 0303',
+        'FFC-2026-77319', 'Verified', 'MJ',
+        'PropPulse Atlantic Seaboard', 'Cape Town', 60, 6500, '2026-12-20'
+      )
+    `).run();
+  }
+
+  // Ensure Annelize has clean branch & split defaults
+  db.prepare(`
+    UPDATE users
+    SET branch = 'Cape Town', agent_split_pct = 65, monthly_target = 10000, ffc_expiry_date = '2027-08-31'
+    WHERE LOWER(email) = 'annelize@proppulse.co.za'
+  `).run();
+
+  // Assign properties across Cape Town (Annelize) and Johannesburg (Thabo) if unassigned
+  const annelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number } | undefined;
+  if (annelize) {
+    db.prepare("UPDATE properties SET assigned_agent_id = ? WHERE assigned_agent_id IS NULL AND province = 'Western Cape'").run(annelize.id);
+  }
+  if (thaboId) {
+    db.prepare("UPDATE properties SET assigned_agent_id = ? WHERE assigned_agent_id IS NULL AND province = 'Gauteng'").run(thaboId);
+  }
+  if (annelize) {
+    db.prepare('UPDATE properties SET assigned_agent_id = ? WHERE assigned_agent_id IS NULL').run(annelize.id);
+  }
+}
+
+export function seedAdditionalResidentialHouses(db: DatabaseSync): void {
+  const exists = db.prepare("SELECT id FROM properties WHERE name = 'Constantia Oaks Homestead' LIMIT 1").get();
+  if (exists) return;
+
+  const hendrik = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'hendrik@bothatrust.co.za'").get() as { id: number } | undefined;
+  const naledi = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'naledi@khumaloinvest.co.za'").get() as { id: number } | undefined;
+  const annelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number } | undefined;
+  const thabo = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'thabo@proppulse.co.za'").get() as { id: number } | undefined;
+  const marelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'marelize@proppulse.co.za'").get() as { id: number } | undefined;
+  if (!hendrik || !naledi) return;
+
+  const insertProp = db.prepare(`
+    INSERT INTO properties (
+      landlord_id, assigned_agent_id, name, category, street_address, suburb, city, province, postal_code,
+      municipal_account_ref, body_corporate_name, monthly_levy_estimate, commission_pct, access_notes
+    ) VALUES (?, ?, ?, 'Residential', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertUnit = db.prepare(`
+    INSERT INTO units (
+      property_id, unit_number, unit_type, bedrooms, bathrooms, parking_bays, size_sqm,
+      market_rent, deposit_required, status, electricity_type, water_type, listing_headline
+    ) VALUES (?, ?, 'Freehold House', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertCoc = db.prepare(`
+    INSERT INTO compliance_certificates (
+      property_id, unit_id, cert_type, certificate_number, issued_by, issue_date, expiry_date, status, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertTenant = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone
+    ) VALUES ('tenant', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?, ?, ?)
+  `);
+
+  const insertLease = db.prepare(`
+    INSERT INTO leases (
+      lease_code, unit_id, tenant_id, landlord_id, lease_type, start_date, end_date,
+      monthly_rent, escalation_pct, due_day, deposit_principal, deposit_interest_rate,
+      deposit_interest_accrued, trust_account_ref, status, special_conditions
+    ) VALUES (?, ?, ?, ?, 'Fixed Term (CPA)', ?, ?, ?, 8.0, 1, ?, 6.25, ?, ?, 'Active', ?)
+  `);
+
+  const insertInv = db.prepare(`
+    INSERT INTO invoices (
+      invoice_number, lease_id, tenant_id, billing_period, issue_date, due_date,
+      rent_amount, utilities_electricity, utilities_water, utilities_refuse_sewerage,
+      other_charges, other_description, total_amount, amount_paid, status, arrears_stage
+    ) VALUES (?, ?, ?, '2026-12', '2026-12-01', '2026-12-03', ?, ?, ?, ?, 0, '', ?, ?, 'Paid', 'None')
+  `);
+
+  // 1. Constantia Oaks Homestead (Vacant — Cape Town)
+  const pConst = Number(insertProp.run(
+    hendrik.id, marelize?.id || annelize?.id || null,
+    'Constantia Oaks Homestead', '18 Pagasvlei Road', 'Constantia', 'Cape Town', 'Western Cape', '7806',
+    'CCT-77821904', 'Freehold (No Body Corporate)', 0, 8.5,
+    'Automated driveway gate; alarm code & borehole pump manual in kitchen pantry.'
+  ).lastInsertRowid);
+  const uConst = Number(insertUnit.run(
+    pConst, 'Main Residence', 4, 3.5, 3, 360, 42000, 84000, 'Vacant',
+    'Prepaid + 8kVA Solar', 'Borehole & Municipal',
+    '4-bed Constantia family home with heated pool, borehole, solar inverter & lush garden'
+  ).lastInsertRowid);
+  insertCoc.run(pConst, uConst, 'Electrical COC', 'ECOC-WC-88401', 'Southern Suburbs Electrical', '2025-09-12', '2027-09-12', 'Valid', 'Includes 8kVA Sunsynk solar installation.');
+  insertCoc.run(pConst, uConst, 'Water/Plumbing COC', 'WCOC-CCT-55901', 'CapeFlow Plumbing Services', '2025-09-15', '2028-09-15', 'Valid', 'City of Cape Town bylaw compliant.');
+
+  // 2. Claremont Heritage House (Occupied — Cape Town)
+  const pClar = Number(insertProp.run(
+    hendrik.id, annelize?.id || null,
+    'Claremont Heritage House', '9 Cavendish Close', 'Claremont', 'Cape Town', 'Western Cape', '7708',
+    'CCT-66412098', 'Freehold (No Body Corporate)', 0, 8.5,
+    'Street-facing pedestrian gate with intercom; double garage remote handed to tenant.'
+  ).lastInsertRowid);
+  const uClar = Number(insertUnit.run(
+    pClar, 'Main House', 3, 2, 2, 225, 28500, 57000, 'Occupied',
+    'Prepaid Meter', 'Municipal Billed',
+    'Renovated 3-bed Claremont family home walking distance to top schools & Cavendish'
+  ).lastInsertRowid);
+  insertCoc.run(pClar, uClar, 'Electrical COC', 'ECOC-WC-71022', 'Table Bay Electrical', '2025-05-01', '2027-05-01', 'Valid', 'Full DB upgrade certified.');
+
+  const tBarnard = Number(insertTenant.run(
+    'Claire & Pieter Barnard', 'claire.barnard@capemed.co.za', '+27 82 614 8820', '8904120412082', 'CB',
+    'Claremont Surgical Associates', 112000, 'Hendrik Barnard', '+27 82 614 8821'
+  ).lastInsertRowid);
+  const lClar = Number(insertLease.run(
+    'LSE-2026-CL1', uClar, tBarnard, hendrik.id, '2026-02-01', '2027-01-31',
+    28500, 57000, 2968.75, 'PP-TR-CL1-CH', '2 family pets permitted; garden maintained by tenant.'
+  ).lastInsertRowid);
+  insertInv.run('INV-202612-CL1', lClar, tBarnard, 28500, 0, 680, 420, 29600, 29600);
+
+  // 3. Waterkloof Ridge Family Home (Vacant — Pretoria)
+  const pWat = Number(insertProp.run(
+    naledi.id, thabo?.id || annelize?.id || null,
+    'Waterkloof Ridge Family Home', '42 Aries Street', 'Waterkloof Ridge', 'Pretoria', 'Gauteng', '0181',
+    'COT-99301442', 'Freehold (Boomed Suburb)', 950, 8.0,
+    'Boomed street security; keys stored at Johannesburg branch office.'
+  ).lastInsertRowid);
+  const uWat = Number(insertUnit.run(
+    pWat, 'Main Residence', 4, 3, 2, 310, 31000, 62000, 'Vacant',
+    'Prepaid + Solar Backup', 'Municipal Billed',
+    '4-bed entertainer home in boomed Waterkloof Ridge with lapa, pool & solar backup'
+  ).lastInsertRowid);
+  insertCoc.run(pWat, uWat, 'Electrical COC', 'ECOC-GP-80211', 'Tshwane Sparks Electrical', '2025-10-01', '2027-10-01', 'Valid', 'Solar & electric fence certified.');
+  insertCoc.run(pWat, uWat, 'Gas COC', 'GCOC-GP-44102', 'Highveld Gas Safe', '2025-10-02', '2027-10-02', 'Valid', 'Kitchen gas hob & braai manifold certified.');
+
+  // 4. Dainfern Valley Residence (Occupied — Johannesburg)
+  const pDain = Number(insertProp.run(
+    naledi.id, thabo?.id || annelize?.id || null,
+    'Dainfern Valley Residence', '114 Riverbend Lane', 'Dainfern', 'Johannesburg', 'Gauteng', '2055',
+    'COJ-44109822', 'Dainfern Valley Estate HOA', 3850, 8.0,
+    'Biometric estate access; contractor clearance via HOA portal.'
+  ).lastInsertRowid);
+  const uDain = Number(insertUnit.run(
+    pDain, 'Main House', 4, 3.5, 2, 340, 36500, 73000, 'Occupied',
+    'Prepaid Meter', 'Municipal Billed',
+    '4-bed riverside estate house with covered patio, pool & staff accommodation'
+  ).lastInsertRowid);
+  insertCoc.run(pDain, uDain, 'Electrical COC', 'ECOC-GP-51904', 'Highveld Sparks Electrical', '2025-01-20', '2027-01-20', 'Expiring Soon', 'Renewal scheduled with estate electrician.');
+
+  const tMolefe = Number(insertTenant.run(
+    'Mpho & Lindiwe Molefe', 'mpho.molefe@sandtonlaw.co.za', '+27 83 701 5544', '8509195281089', 'MM',
+    'Molefe & Partners Attorneys', 138000, 'Kgomotso Molefe', '+27 83 701 5545'
+  ).lastInsertRowid);
+  const lDain = Number(insertLease.run(
+    'LSE-2026-DV1', uDain, tMolefe, naledi.id, '2026-03-01', '2028-02-28',
+    36500, 73000, 3421.88, 'PP-TR-DV1-DF', '24-month corporate-backed residential lease; estate rules apply.'
+  ).lastInsertRowid);
+  insertInv.run('INV-202612-DV1', lDain, tMolefe, 36500, 0, 890, 510, 37900, 37900);
+
+  // 5. Umhlanga Ridge Coastal House (Under Application — Durban / KZN)
+  const pUmh = Number(insertProp.run(
+    hendrik.id, marelize?.id || annelize?.id || null,
+    'Umhlanga Ridge Coastal House', '7 Marine View Drive', 'Umhlanga Rocks', 'Durban', 'KwaZulu-Natal', '4320',
+    'ETH-31098455', 'Freehold (No Body Corporate)', 0, 8.5,
+    'Blue Security armed response; lockbox mounted beside garage side door.'
+  ).lastInsertRowid);
+  const uUmh = Number(insertUnit.run(
+    pUmh, 'Main House', 3, 2.5, 2, 255, 29500, 59000, 'Under Application',
+    'Prepaid Meter', 'Municipal Billed',
+    'Sea-view 3-bed coastal house with timber entertainment deck, splash pool & ducted aircon'
+  ).lastInsertRowid);
+  insertCoc.run(pUmh, uUmh, 'Electrical COC', 'ECOC-KZN-60114', 'North Coast Electrical', '2025-11-05', '2027-11-05', 'Valid', 'Ducted HVAC & surge protection certified.');
+}
+
+export function seedResidentialHouseLandlords(db: DatabaseSync): void {
+  const existing = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'gerhard@krugertrust.co.za'").get();
+  if (existing) return;
+
+  const insertLandlord = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+      emergency_contact_name, emergency_contact_phone
+    ) VALUES ('landlord', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const krugerId = Number(insertLandlord.run(
+    'Dr. Gerhard Kruger', 'gerhard@krugertrust.co.za', '+27 82 451 9021', 'IT 3188/2016', 'GK',
+    'Kruger Family Trust', '9051284710', 'Investec Private Bank', '**** 6102', 8.5, 3500,
+    'Elsa Kruger', '+27 82 451 9022'
+  ).lastInsertRowid);
+
+  const sitholeId = Number(insertLandlord.run(
+    'Bongani Sithole', 'bongani@sitholeprop.co.za', '+27 83 609 3318', '7908145312084', 'BS',
+    'Sithole Residential Holdings', '9244109823', 'Absa Private Bank', '**** 2847', 8.0, 3000,
+    'Nomsa Sithole', '+27 83 609 3319'
+  ).lastInsertRowid);
+
+  const ismailId = Number(insertLandlord.run(
+    'Farhana Ismail', 'farhana@ismailestates.co.za', '+27 82 884 7120', '2018/512098/07', 'FI',
+    'Ismail Estate Investments (Pty) Ltd', '9388412009', 'Nedbank Private Wealth', '**** 7390', 8.0, 4000,
+    'Yusuf Ismail', '+27 82 884 7121'
+  ).lastInsertRowid);
+
+  const pretoriusId = Number(insertLandlord.run(
+    'Riaan Pretorius', 'riaan@pretoriuscoastal.co.za', '+27 84 712 4401', 'IT 1904/2020', 'RP',
+    'Pretorius Coastal Trust', '9110928374', 'First National Bank', '**** 5088', 8.5, 2500,
+    'Michelle Pretorius', '+27 84 712 4402'
+  ).lastInsertRowid);
+
+  // Assign each residential house & its active lease to its dedicated landlord
+  const assignProp = db.prepare('UPDATE properties SET landlord_id = ? WHERE name = ?');
+  const assignLease = db.prepare(`
+    UPDATE leases SET landlord_id = ?
+    WHERE unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.name = ?)
+  `);
+
+  assignProp.run(krugerId, 'Constantia Oaks Homestead');
+  assignProp.run(krugerId, 'Claremont Heritage House');
+  assignLease.run(krugerId, 'Claremont Heritage House');
+
+  assignProp.run(sitholeId, 'Waterkloof Ridge Family Home');
+
+  assignProp.run(ismailId, 'Dainfern Valley Residence');
+  assignLease.run(ismailId, 'Dainfern Valley Residence');
+
+  assignProp.run(pretoriusId, 'Umhlanga Ridge Coastal House');
+
+  // Seed December 2026 remittance statements for the two occupied house landlords
+  const insertStmt = db.prepare(`
+    INSERT INTO landlord_statements (
+      statement_number, landlord_id, billing_period, gross_collected, management_fee_excl_vat,
+      vat_on_fee, maintenance_deductions, municipal_levy_deductions, net_payout, status,
+      payout_date, payout_reference, notes
+    ) VALUES (?, ?, '2026-12', ?, ?, ?, 0, ?, ?, 'Paid Out', '2026-12-05', ?, ?)
+  `);
+
+  // Kruger Family Trust (Claremont Heritage House: R29,600 collected, 8.5% fee)
+  const kGross = 29600;
+  const kFee = Math.round(kGross * 0.085 * 100) / 100;
+  const kVat = Math.round(kFee * 0.15 * 100) / 100;
+  const kNet = Math.round((kGross - kFee - kVat) * 100) / 100;
+  insertStmt.run('STMT-GK-202612', krugerId, kGross, kFee, kVat, 0, kNet, 'INV-EFT-GK-202612', 'Claremont Heritage House Dec rental settled; Constantia Oaks currently marketed.');
+
+  // Ismail Estate Investments (Dainfern Valley Residence: R37,900 collected, 8.0% fee, R3,850 HOA levy)
+  const iGross = 37900;
+  const iFee = Math.round(iGross * 0.08 * 100) / 100;
+  const iVat = Math.round(iFee * 0.15 * 100) / 100;
+  const iLevy = 3850;
+  const iNet = Math.round((iGross - iFee - iVat - iLevy) * 100) / 100;
+  insertStmt.run('STMT-FI-202612', ismailId, iGross, iFee, iVat, iLevy, iNet, 'NED-EFT-FI-202612', 'Dainfern Valley Residence Dec rental settled net of HOA levy.');
+}
+
+export function seedMarketingData(db: DatabaseSync): void {
+  const accCount = db.prepare('SELECT COUNT(*) AS c FROM social_accounts').get() as { c: number };
+  if (accCount.c === 0) {
+    const insertAcc = db.prepare(`
+      INSERT INTO social_accounts (platform, handle, page_name, profile_url, followers_count, status, connected_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertAcc.run('Instagram', '@proppulse.sa', 'PropPulse Rentals SA', 'https://instagram.com/proppulse.sa', 4820, 'Connected', '2026-10-12');
+    insertAcc.run('Facebook', 'PropPulseRentalsSA', 'PropPulse Property Management', 'https://facebook.com/PropPulseRentalsSA', 6340, 'Connected', '2026-10-12');
+    insertAcc.run('LinkedIn', 'proppulse-sa', 'PropPulse Residential Lettings', 'https://linkedin.com/company/proppulse-sa', 2190, 'Connected', '2026-11-01');
+    insertAcc.run('WhatsApp Business', '+27 82 555 0101', 'PropPulse Lettings Desk', 'https://wa.me/27825550101', 1450, 'Connected', '2026-10-15');
+    insertAcc.run('TikTok', '@proppulse_tours', 'PropPulse Property Tours', 'https://tiktok.com/@proppulse_tours', 3120, 'Disconnected', '');
+    insertAcc.run('Property24', 'agency-proppulse-88412', 'PropPulse SA Syndication Feed', 'https://property24.com', 0, 'Connected', '2026-09-01');
+  }
+
+  const postCount = db.prepare('SELECT COUNT(*) AS c FROM marketing_posts').get() as { c: number };
+  if (postCount.c > 0) return;
+
+  const findUnit = db.prepare('SELECT id, property_id FROM units WHERE unit_number = ? LIMIT 1');
+  const u102 = findUnit.get('Apt 102') as { id: number; property_id: number } | undefined;
+  const u205 = findUnit.get('Loft 205') as { id: number; property_id: number } | undefined;
+  const uV9 = findUnit.get('Villa 9') as { id: number; property_id: number } | undefined;
+  if (!u102 || !u205 || !uV9) return;
+
+  const insertPost = db.prepare(`
+    INSERT INTO marketing_posts (
+      property_id, unit_id, title, caption, hashtags, cta_label, platforms_json,
+      banner_theme, status, scheduled_for, published_at, reach_count, clicks_count, inquiries_count, created_by
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  insertPost.run(
+    u102.property_id, u102.id,
+    'Sea Point Lock-Up-and-Go — Apt 102 Available 1 Jan',
+    'Wake up steps from the Sea Point Promenade! Modern 1-bed apartment at Bayview Terraces (58 m²) with secure basement parking, prepaid electricity & 24/7 access control. R 13,900/mo. DM or tap below to book a viewing this week.',
+    '#SeaPointRentals #CapeTownProperty #ToLetSA #AtlanticSeaboard #PropPulseSA',
+    'Book a Viewing',
+    JSON.stringify(['Instagram', 'Facebook', 'WhatsApp Business']),
+    'emerald', 'Published', '', '2026-12-02 09:30', 2840, 194, 7, 'Annelize van der Merwe'
+  );
+
+  insertPost.run(
+    u205.property_id, u205.id,
+    'Woodstock 1-Bed Residential Loft — Backup Inverter Included',
+    'Load-shedding ready New York-style 1-bed loft at Foundry Residential Lofts, Woodstock! 72 m² double-volume residential apartment with fibre + secure bay. R 15,200/mo.',
+    '#WoodstockCapeTown #WoodstockLiving #CapeTownRentals #ResidentialSA #PropPulseSA',
+    'WhatsApp Agent',
+    JSON.stringify(['Instagram', 'LinkedIn']),
+    'indigo', 'Published', '', '2026-12-04 11:00', 1920, 128, 4, 'Annelize van der Merwe'
+  );
+
+  insertPost.run(
+    uV9.property_id, uV9.id,
+    'Bryanston 3-Bed Cluster Villa with Private Garden & Solar',
+    'Spacious 3-bedroom, 2.5-bath cluster villa in prestigious Oakwood Estate, Bryanston (190 m²). Private walled garden, double garage & estate security near Bryanston Country Club. R 25,500/mo.',
+    '#BryanstonRentals #SandtonLiving #JohannesburgProperty #EstateLiving #PropPulseSA',
+    'Apply Online',
+    JSON.stringify(['Facebook', 'LinkedIn', 'Property24']),
+    'amber', 'Scheduled', '2026-12-09 08:30', '', 0, 0, 0, 'Thabo Mthembu'
+  );
+}
+
+export function seedAgentWorkLogs(db: DatabaseSync): void {
+  const count = db.prepare('SELECT COUNT(*) AS c FROM agent_work_logs').get() as { c: number };
+  if (count.c > 0) return;
+
+  const annelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number } | undefined;
+  const thabo = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'thabo@proppulse.co.za'").get() as { id: number } | undefined;
+  const marelize = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'marelize@proppulse.co.za'").get() as { id: number } | undefined;
+
+  const findProp = db.prepare('SELECT id FROM properties WHERE name = ? LIMIT 1');
+  const pBay = findProp.get('Bayview Terraces') as { id: number } | undefined;
+  const pClar = findProp.get('Claremont Heritage House') as { id: number } | undefined;
+  const pConst = findProp.get('Constantia Oaks Homestead') as { id: number } | undefined;
+  const pOak = findProp.get('Oakwood Estate') as { id: number } | undefined;
+  const pDain = findProp.get('Dainfern Valley Residence') as { id: number } | undefined;
+
+  const insert = db.prepare(`
+    INSERT INTO agent_work_logs (
+      agent_id, agent_name, property_id, work_type, title, description, outcome,
+      hours_spent, work_date, visible_to_landlord, featured
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  insert.run(
+    annelize?.id || 1, 'Annelize van der Merwe', pClar?.id || null, 'Leasing Milestone',
+    'Leased Claremont Heritage House in 6 Days at Full Asking Rent',
+    'Coordinated twilight photography, ran targeted Instagram & Property24 campaigns, hosted 5 private viewings, completed TPN/FICA vetting, and executed 12-month CPA lease with full R 57,000 trust deposit cleared.',
+    'Signed R 28,500/mo lease • Zero vacancy loss', 6.5, '2026-12-01', 1, 1
+  );
+
+  insert.run(
+    annelize?.id || 1, 'Annelize van der Merwe', pBay?.id || null, 'Property Viewing',
+    'Hosted 3 Back-to-Back Sea Point Viewings for Apt 102',
+    'Conducted guided walkthroughs with Chloé Vermeulen, Kagiso Maseko, and Brendan Ferreira; gathered detailed pricing & layout feedback and dispatched FICA packs to top 2 hot prospects.',
+    '2 Hot Leads ready for application', 2.5, '2026-12-03', 1, 1
+  );
+
+  insert.run(
+    marelize?.id || annelize?.id || 1, 'Marelize Joubert', pConst?.id || null, 'Property Listing Prep',
+    'Full Listing Staging, Photography & Social Launch — Constantia Oaks',
+    'Prepared 4-bedroom Constantia homestead for market launch, coordinated garden clean-up & pool balance check, captured 24 HDR listing photos and drafted multi-channel social posts.',
+    'Listing live at R 42,000/mo across 4 channels', 4.0, '2026-12-04', 1, 1
+  );
+
+  insert.run(
+    thabo?.id || annelize?.id || 1, 'Thabo Mthembu', pOak?.id || null, 'Maintenance Supervised',
+    'Negotiated Sunsynk Solar Inverter Repair Quote & On-Site Diagnosis',
+    'Met Highveld Sparks Electrical on site at Villa 4, verified F18 overload error logs, obtained competitive R 6,850 quote (saving R 1,950 vs initial estimate) and routed to Landlord Portal for sign-off.',
+    'Saved owner R 1,950 • Quote ready for approval', 2.0, '2026-12-02', 1, 1
+  );
+
+  insert.run(
+    thabo?.id || annelize?.id || 1, 'Thabo Mthembu', pDain?.id || null, 'Inspection Completed',
+    'Completed Mid-Lease Condition Walkthrough — Dainfern Valley',
+    'Audited all 6 residential zones, pool pump, and estate garden perimeter with tenants Mpho & Lindiwe Molefe; confirmed property maintained in excellent condition with zero defects.',
+    '100% compliant • Report archived in vault', 1.5, '2026-11-29', 1, 0
+  );
+
+  insert.run(
+    annelize?.id || 1, 'Annelize van der Merwe', pBay?.id || null, 'Landlord Report',
+    'Prepared December CPA Renewal & Market Rental Benchmark',
+    'Analysed 12 comparable Sea Point 2-bed rentals and presented 8.0% escalation proposal (R 19,980/mo) for Apt 301 renewal ahead of 40–80 business day CPA deadline.',
+    'Renewal offer delivered to tenant portal', 1.5, '2026-12-02', 1, 0
+  );
+}
+
+export function seedLeadsAndViewings(db: DatabaseSync): void {
+  const existing = db.prepare('SELECT COUNT(*) AS count FROM leads').get() as { count: number };
+  if (existing.count > 0) return;
+
+  const findUnit = db.prepare('SELECT id, property_id FROM units WHERE unit_number = ? LIMIT 1');
+  const u102 = findUnit.get('Apt 102') as { id: number; property_id: number } | undefined;
+  const u205 = findUnit.get('Loft 205') as { id: number; property_id: number } | undefined;
+  const uV9 = findUnit.get('Villa 9') as { id: number; property_id: number } | undefined;
+  const uCot = findUnit.get('Garden Cottage') as { id: number; property_id: number } | undefined;
+
+  if (!u102 || !u205 || !uV9 || !uCot) return;
+
+  const insertLead = db.prepare(`
+    INSERT INTO leads (
+      full_name, email, phone, source, status, temperature, budget_min, budget_max,
+      preferred_area, desired_move_in, preferred_unit_id, next_follow_up, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertViewing = db.prepare(`
+    INSERT INTO property_viewings (
+      lead_id, prospect_name, prospect_phone, prospect_email, prospect_source,
+      property_id, unit_id, agent_name, viewing_date, status, interest_level, feedback, follow_up_action
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const lead1 = Number(insertLead.run(
+    'Chloé Vermeulen', 'chloe.v@ateliercape.co.za', '+27 84 912 3301', 'Property24', 'Shown Property', 'Hot',
+    13000, 15500, 'Sea Point / Green Point', '2027-01-01', u102.id, '2026-12-06',
+    'Relocating from Gardens; wants lock-up-and-go close to promenade with secure parking.', '2026-11-29 10:15:00'
+  ).lastInsertRowid);
+
+  const lead2 = Number(insertLead.run(
+    'Kagiso Maseko', 'kagiso.maseko@investcap.co.za', '+27 82 441 7092', 'Private Property', 'Shown Property', 'Hot',
+    14000, 17000, 'Sea Point / Woodstock', '2027-01-01', u102.id, '2026-12-06',
+    'Works hybrid in CBD; viewed both Apt 102 and Loft 205 — deciding over the weekend.', '2026-11-30 14:20:00'
+  ).lastInsertRowid);
+
+  const lead3 = Number(insertLead.run(
+    'Dr. Keabetswe Mahlangu', 'keabetswe.m@witshealth.co.za', '+27 82 555 8120', 'Referral', 'Converted', 'Hot',
+    22000, 28000, 'Bryanston / Sandton', '2027-01-01', uV9.id, '',
+    'Loved the solar backup and estate security. Formal application submitted and now in Landlord Review.', '2026-11-25 09:00:00'
+  ).lastInsertRowid);
+
+  const lead4 = Number(insertLead.run(
+    'Rohan Patel', 'rohan@patelfin.co.za', '+27 79 305 1188', 'WhatsApp / Direct', 'Viewing Scheduled', 'Warm',
+    23000, 27000, 'Bryanston / Morningside', '2027-02-01', uV9.id, '2026-12-07',
+    'Asking about pet approval for 1 medium golden retriever and fibre speed.', '2026-12-03 16:40:00'
+  ).lastInsertRowid);
+
+  const lead5 = Number(insertLead.run(
+    'Zanele Dube', 'zanele.dube@creativehub.co.za', '+27 71 890 4412', 'Website', 'Contacted', 'Warm',
+    9000, 11500, 'Parkhurst / Greenside', '2027-01-15', uCot.id, '2026-12-07',
+    'Very keen on Garden Cottage once interior repaint finishes next week.', '2026-12-04 08:30:00'
+  ).lastInsertRowid);
+
+  const lead6 = Number(insertLead.run(
+    'Brendan Ferreira', 'brendan.f@capewines.co.za', '+27 83 620 9931', 'Property24', 'Cold / Lost', 'Cold',
+    12000, 14000, 'Sea Point', '2027-01-01', u102.id, '',
+    'Viewed Apt 102 on 1 Dec; needed 2 bedrooms for visiting parents so opted for a larger unit in Claremont.', '2026-11-28 11:00:00'
+  ).lastInsertRowid);
+
+  // Seed chronological Property Viewings ("who was shown which property")
+  insertViewing.run(
+    lead1, '', '', '', 'Property24', u102.property_id, u102.id, 'Annelize van der Merwe', '2026-12-03 15:30', 'Attended', 'Hot',
+    'Loved natural light and balcony proximity to Sea Point Promenade. Requested application link.',
+    'Follow up on FICA & 3-month bank statements'
+  );
+  insertViewing.run(
+    lead2, '', '', '', 'Private Property', u102.property_id, u102.id, 'Annelize van der Merwe', '2026-12-02 12:00', 'Attended', 'Warm',
+    'Liked the complex security and bay; wants to compare against Loft 205 before choosing.',
+    'Check preference after second viewing'
+  );
+  insertViewing.run(
+    lead2, '', '', '', 'Private Property', u205.property_id, u205.id, 'Annelize van der Merwe', '2026-12-04 10:30', 'Attended', 'Hot',
+    'Very impressed with double-volume residential loft layout and backup inverter.',
+    'Send formal rental application pack'
+  );
+  insertViewing.run(
+    lead6, '', '', '', 'Property24', u102.property_id, u102.id, 'Annelize van der Merwe', '2026-12-01 16:00', 'Attended', 'Cold',
+    'Unit condition excellent, but 1 bedroom is too small for family needs.',
+    'Keep on mailing list if a 2-bed becomes vacant'
+  );
+  insertViewing.run(
+    lead3, '', '', '', 'Referral', uV9.property_id, uV9.id, 'Annelize van der Merwe', '2026-11-28 14:00', 'Attended', 'Hot',
+    'Immediately requested application form after viewing garden and solar inverter setup.',
+    'Converted to formal application'
+  );
+  insertViewing.run(
+    lead4, '', '', '', 'WhatsApp / Direct', uV9.property_id, uV9.id, 'Annelize van der Merwe', '2026-12-07 11:00', 'Scheduled', 'Pending',
+    'Backup viewing scheduled in case primary applicant falls through; confirm HOA pet policy beforehand.',
+    'Send MyEstate visitor gate pin 1 hour before viewing'
+  );
+  insertViewing.run(
+    lead5, '', '', '', 'Website', uCot.property_id, uCot.id, 'Annelize van der Merwe', '2026-12-08 16:30', 'Scheduled', 'Pending',
+    'First walkthrough scheduled immediately after UrbanCraft finishes repaint.',
+    'Confirm keys in lockbox prior to arrival'
+  );
+  // Calendar-scheduled prospects not yet added to Leads CRM (ready to test "Complete Viewing -> Add to Leads & Viewings")
+  insertViewing.run(
+    null, 'Tanya Bothma', '+27 82 619 4022', 'tanya.bothma@designlab.co.za', 'Property24',
+    u102.property_id, u102.id, 'Annelize van der Merwe', '2026-12-09 14:00', 'Scheduled', 'Pending',
+    'Booked via Property24 calendar request; interested in 1 Jan occupation.',
+    'Meet at Bayview front security desk'
+  );
+  insertViewing.run(
+    null, 'Sibusiso Khumalo', '+27 73 911 2480', 'sibusiso@kznlogistics.co.za', 'WhatsApp / Direct',
+    u205.property_id, u205.id, 'Annelize van der Merwe', '2026-12-10 10:30', 'Scheduled', 'Pending',
+    'Relocating from Durban for new tech role in Woodstock.',
+    'Confirm fibre speed & parking bay allocation'
+  );
+}
+
+export function seedFormsDatabases(db: DatabaseSync): void {
+  // 1. Seed Agency Forms Database (Principal-uploaded official forms for the whole agency)
+  const agencyCount = db.prepare('SELECT COUNT(*) AS c FROM agency_forms').get() as { c: number };
+  if (agencyCount.c === 0) {
+    const principal = db.prepare("SELECT id, name FROM users WHERE role = 'agency' LIMIT 1").get() as { id: number; name: string } | undefined;
+    const uploaderId = principal?.id ?? 1;
+    const uploaderName = principal?.name ?? 'Pieter van Zyl';
+
+    const insertAgencyForm = db.prepare(`
+      INSERT INTO agency_forms (
+        uploaded_by_user_id, uploaded_by_name, title, category, audience, version,
+        file_name, file_size, description, form_content, is_mandatory, download_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      'PropPulse SA Standard Residential Lease Agreement (CPA Compliant)',
+      'Lease & Mandate', 'Tenant Facing', 'v3.2',
+      'PropPulse_CPA_Residential_Lease_v3.2.pdf', '420 KB',
+      'Official South African fixed-term residential lease agreement compliant with the Consumer Protection Act (CPA) and Rental Housing Act.',
+      'STANDARD RESIDENTIAL LEASE AGREEMENT (REPUBLIC OF SOUTH AFRICA)\n1. Parties: Landlord (represented by PropPulse Property Management (Pty) Ltd) & Tenant.\n2. Rental & Escalation: Monthly rental payable in advance on the 1st of each month; annual escalation as agreed in Schedule A.\n3. Section 54 Trust Deposit: Held in an interest-bearing FNB trust account for the benefit of the Tenant.\n4. CPA Cancellation: Tenant may cancel with 20 business days written notice subject to reasonable cancellation penalty.',
+      1, 48
+    );
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      'Exclusive Residential Letting & Management Mandate (PPRA)',
+      'Lease & Mandate', 'Landlord Facing', 'v2.4',
+      'PPRA_Exclusive_Letting_Mandate_v2.4.pdf', '310 KB',
+      'Sole residential letting and monthly management mandate detailing commission structure, Section 54 trust handling, and maintenance auto-approval threshold.',
+      'EXCLUSIVE RESIDENTIAL LETTING & MANAGEMENT MANDATE\n1. Appointment: Owner appoints PropPulse SA (PPRA FFC-2026-88412) as managing agent.\n2. Management Fee: Agreed percentage of gross monthly rental collected (excl. 15% VAT).\n3. Maintenance Threshold: Agent authorized to instruct vetted contractors up to owner auto-approve limit.\n4. FICA Compliance: Owner provides ID/Trust Resolution, Proof of Ownership, and Bank Verification Letter.',
+      1, 34
+    );
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      'TPN Credit Bureau & FICA Tenant Vetting Consent Form',
+      'FICA & Vetting', 'Tenant Facing', 'v2.1',
+      'TPN_FICA_Tenant_Consent_v2.1.pdf', '165 KB',
+      'POPIA-compliant applicant consent form authorizing TPN credit bureau checks, employer verification, and previous landlord references.',
+      'APPLICANT CONSENT FOR CREDIT, FICA & REFERENCE VERIFICATION (POPIA)\nI hereby authorize PropPulse SA to conduct credit inquiries via TPN Credit Bureau, verify my employment and net monthly income, and contact my current/previous landlord for rental payment history.',
+      1, 61
+    );
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      'Joint Ingoing & Outgoing Residential Inspection Checklist',
+      'Inspections', 'All Agents', 'v1.8',
+      'Joint_Residential_Inspection_Form_v1.8.pdf', '245 KB',
+      'Room-by-room residential condition report per Section 5(3)(e) of the SA Rental Housing Act with sign-off blocks for Agent and Tenant.',
+      'JOINT RESIDENTIAL PROPERTY INSPECTION REPORT\nSections: Entrance & Security | Lounge & Dining | Kitchen & Appliances | Bedrooms & BICs | Bathrooms & Geyser | Exterior, Garden & Parking | Meter Readings (Prepaid Electricity & Water).',
+      1, 29
+    );
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      '20-Business-Day CPA Breach & Arrears Notice Template',
+      'Legal & Notices', 'Internal Compliance', 'v1.5',
+      'CPA_20Day_Breach_Notice_Template_v1.5.pdf', '140 KB',
+      'Formal Section 14 CPA statutory letter of demand for residential rental arrears exceeding 7 days.',
+      'FORMAL 20-BUSINESS-DAY BREACH NOTICE (SECTION 14 CPA)\nPlease take notice that your rental account is in arrears. You are afforded 20 (twenty) business days from receipt hereof to remedy the breach in full, failing which the Landlord reserves the right to cancel the lease.',
+      0, 19
+    );
+
+    insertAgencyForm.run(
+      uploaderId, uploaderName,
+      'Landlord Trust Account Payout & FICA Verification Form',
+      'Financial & Trust', 'Landlord Facing', 'v1.3',
+      'Landlord_FICA_Bank_Verification_v1.3.pdf', '190 KB',
+      'Required onboarding sheet capturing verified South African bank details, tax reference, and monthly remittance preferences.',
+      'LANDLORD TRUST REMITTANCE & FICA VERIFICATION\nAttach stamped bank confirmation letter (< 3 months old), certified ID / Trust Deed, and municipal rates account reference for monthly statement reconciliation.',
+      0, 22
+    );
+  }
+
+  // 2. Seed Agent Personal Forms (STRICTLY private to the agent who created them — Annelize id=1)
+  const personalCount = db.prepare('SELECT COUNT(*) AS c FROM agent_personal_forms').get() as { c: number };
+  if (personalCount.c === 0) {
+    const agent1 = db.prepare("SELECT id FROM users WHERE role = 'agent' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
+    const landlord1 = db.prepare("SELECT id FROM users WHERE role = 'landlord' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
+    const tenant1 = db.prepare("SELECT id FROM users WHERE role = 'tenant' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
+
+    if (agent1 && landlord1 && tenant1) {
+      const insertPersonal = db.prepare(`
+        INSERT INTO agent_personal_forms (
+          created_by_agent_id, target_user_id, target_role, title, category,
+          file_name, file_size, form_content, tags
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      insertPersonal.run(
+        agent1.id, landlord1.id, 'landlord',
+        'Custom Renewal & Garden Service Addendum — Hendrik Botha',
+        'Mandate Addendum',
+        'Botha_Personal_Renewal_Addendum.pdf', '134 KB',
+        'Private agent working form for Hendrik Botha: Agreed 7.5% escalation cap on renewal for Bayview Terraces units and preferred garden/pool contractor contact list.',
+        'renewal,cap,preferred-landlord'
+      );
+
+      insertPersonal.run(
+        agent1.id, tenant1.id, 'tenant',
+        'Personal Pet & Key Handover Checklist — Thabo Mokoena',
+        'Handover Checklist',
+        'Mokoena_Key_Remote_Handover.pdf', '98 KB',
+        '2x front security tags, 1x basement gate remote, 2x unit keys handed over. Prepaid electricity meter confirmed working at 420 kWh.',
+        'keys,handover,private-note'
+      );
+    }
+  }
 }

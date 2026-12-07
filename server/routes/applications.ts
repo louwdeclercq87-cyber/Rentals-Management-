@@ -14,11 +14,17 @@ applicationsRouter.get('/', requireRole('agent', 'landlord'), (req: AuthedReques
     SELECT a.*,
            un.unit_number, un.unit_type, un.market_rent, un.deposit_required,
            p.id AS property_id, p.name AS property_name, p.suburb, p.city,
-           ld.name AS landlord_name
+           ld.name AS landlord_name,
+           pv.status AS viewing_status,
+           pv.interest_level AS viewing_interest_level,
+           pv.feedback AS viewing_feedback,
+           pv.agent_name AS viewing_agent_name,
+           pv.viewing_date AS linked_viewing_date
     FROM applications a
     JOIN units un ON un.id = a.unit_id
     JOIN properties p ON p.id = un.property_id
     JOIN users ld ON ld.id = p.landlord_id
+    LEFT JOIN property_viewings pv ON pv.id = a.viewing_id
     ${whereClause}
     ORDER BY a.created_at DESC
   `;
@@ -29,7 +35,8 @@ applicationsRouter.get('/', requireRole('agent', 'landlord'), (req: AuthedReques
 
 applicationsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
   const {
-    unit_id, applicant_name, applicant_email, applicant_phone, id_number,
+    unit_id, lead_id, viewing_id, create_calendar_viewing,
+    applicant_name, applicant_email, applicant_phone, id_number,
     employer_name, net_monthly_income, credit_score, fica_complete,
     viewing_date, desired_move_in, proposed_lease_months, stage, agent_notes,
   } = req.body as Record<string, unknown>;
@@ -40,14 +47,30 @@ applicationsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => 
   }
 
   const db = getDb();
+  let resolvedViewingId = viewing_id ? Number(viewing_id) : null;
+  let resolvedLeadId = lead_id ? Number(lead_id) : null;
+  let resolvedViewingDate = String(viewing_date || '');
+
+  if (resolvedViewingId) {
+    const pv = db.prepare('SELECT id, lead_id, viewing_date FROM property_viewings WHERE id = ?').get(resolvedViewingId) as { id: number; lead_id: number | null; viewing_date: string } | undefined;
+    if (pv) {
+      if (!resolvedLeadId && pv.lead_id) resolvedLeadId = pv.lead_id;
+      if (!resolvedViewingDate) resolvedViewingDate = pv.viewing_date;
+    } else {
+      resolvedViewingId = null;
+    }
+  }
+
   const result = db.prepare(`
     INSERT INTO applications (
-      unit_id, applicant_name, applicant_email, applicant_phone, id_number,
+      unit_id, lead_id, viewing_id, applicant_name, applicant_email, applicant_phone, id_number,
       employer_name, net_monthly_income, credit_score, fica_complete,
       viewing_date, desired_move_in, proposed_lease_months, stage, agent_notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     Number(unit_id),
+    resolvedLeadId,
+    resolvedViewingId,
     String(applicant_name),
     String(applicant_email),
     String(applicant_phone || ''),
@@ -56,14 +79,108 @@ applicationsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => 
     Number(net_monthly_income || 0),
     Number(credit_score || 660),
     fica_complete ? 1 : 0,
-    String(viewing_date || ''),
+    resolvedViewingDate,
     String(desired_move_in || '2027-01-01'),
     Number(proposed_lease_months || 12),
     String(stage || 'New Inquiry'),
     String(agent_notes || '')
   );
 
-  res.status(201).json({ id: Number(result.lastInsertRowid) });
+  const appId = Number(result.lastInsertRowid);
+
+  if (resolvedViewingId) {
+    db.prepare('UPDATE property_viewings SET application_id = ? WHERE id = ?').run(appId, resolvedViewingId);
+    if (resolvedLeadId) {
+      db.prepare("UPDATE leads SET status = 'Converted' WHERE id = ?").run(resolvedLeadId);
+    }
+  } else if (resolvedViewingDate && create_calendar_viewing !== false) {
+    const unitRow = db.prepare('SELECT property_id FROM units WHERE id = ?').get(Number(unit_id)) as { property_id: number } | undefined;
+    if (unitRow) {
+      const pvRes = db.prepare(`
+        INSERT INTO property_viewings (
+          lead_id, prospect_name, prospect_phone, prospect_email, prospect_source,
+          property_id, unit_id, agent_name, viewing_date, status, interest_level, feedback, application_id
+        ) VALUES (?, ?, ?, ?, 'Application Pipeline', ?, ?, ?, ?, 'Scheduled', 'Warm', ?, ?)
+      `).run(
+        resolvedLeadId,
+        String(applicant_name),
+        String(applicant_phone || ''),
+        String(applicant_email),
+        unitRow.property_id,
+        Number(unit_id),
+        req.currentUser!.name,
+        resolvedViewingDate,
+        String(agent_notes || 'Scheduled via Rental Application.'),
+        appId
+      );
+      resolvedViewingId = Number(pvRes.lastInsertRowid);
+      db.prepare('UPDATE applications SET viewing_id = ? WHERE id = ?').run(resolvedViewingId, appId);
+    }
+  }
+
+  db.prepare("UPDATE units SET status = 'Under Application' WHERE id = ? AND status = 'Vacant'").run(Number(unit_id));
+
+  res.status(201).json({ id: appId, viewingId: resolvedViewingId });
+});
+
+applicationsRouter.post('/:id/schedule-viewing', requireRole('agent'), (req: AuthedRequest, res) => {
+  const appId = Number(req.params.id);
+  const { viewing_date, feedback, follow_up_action } = req.body as {
+    viewing_date?: string;
+    feedback?: string;
+    follow_up_action?: string;
+  };
+
+  if (!viewing_date || !viewing_date.trim()) {
+    res.status(400).json({ error: 'Viewing date & time is required' });
+    return;
+  }
+
+  const db = getDb();
+  const appRow = db.prepare(`
+    SELECT a.*, un.property_id
+    FROM applications a
+    JOIN units un ON un.id = a.unit_id
+    WHERE a.id = ?
+  `).get(appId) as Record<string, unknown> | undefined;
+
+  if (!appRow) {
+    res.status(404).json({ error: 'Application not found' });
+    return;
+  }
+
+  const pvRes = db.prepare(`
+    INSERT INTO property_viewings (
+      lead_id, prospect_name, prospect_phone, prospect_email, prospect_source,
+      property_id, unit_id, agent_name, viewing_date, status, interest_level,
+      feedback, follow_up_action, application_id
+    ) VALUES (?, ?, ?, ?, 'Application Pipeline', ?, ?, ?, ?, 'Scheduled', 'Warm', ?, ?, ?)
+  `).run(
+    appRow.lead_id ? Number(appRow.lead_id) : null,
+    String(appRow.applicant_name),
+    String(appRow.applicant_phone || ''),
+    String(appRow.applicant_email || ''),
+    Number(appRow.property_id),
+    Number(appRow.unit_id),
+    req.currentUser!.name,
+    viewing_date.trim(),
+    String(feedback || 'Viewing scheduled from Applications pipeline.'),
+    String(follow_up_action || 'Complete viewing & progress FICA/TPN screening'),
+    appId
+  );
+
+  const viewingId = Number(pvRes.lastInsertRowid);
+  const nextStage = appRow.stage === 'New Inquiry' ? 'Viewing Scheduled' : String(appRow.stage);
+
+  db.prepare(`
+    UPDATE applications
+    SET viewing_id = ?,
+        viewing_date = ?,
+        stage = ?
+    WHERE id = ?
+  `).run(viewingId, viewing_date.trim(), nextStage, appId);
+
+  res.status(201).json({ ok: true, viewingId, stage: nextStage });
 });
 
 applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedRequest, res) => {

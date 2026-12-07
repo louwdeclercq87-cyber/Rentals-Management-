@@ -4,27 +4,30 @@ import { apiFetch, formatDateSA } from '../../api.ts';
 import { TabBar, StatusBadge } from '../../components/ui.tsx';
 import { PrintableModal } from '../../components/PrintableModal.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
-import type { Inspection, VaultDocument, Message } from '../../types.ts';
+import type { Inspection, VaultDocument, Message, AgentWorkLog } from '../../types.ts';
 
 export function LandlordDocsComms() {
   const { user, showToast, refreshBadges } = useAuth();
-  const [tab, setTab] = useState('inspections');
+  const [tab, setTab] = useState('work');
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [documents, setDocuments] = useState<VaultDocument[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [workLogs, setWorkLogs] = useState<AgentWorkLog[]>([]);
   const [printInsp, setPrintInsp] = useState<Inspection | null>(null);
   const [viewDoc, setViewDoc] = useState<VaultDocument | null>(null);
   const [replyBody, setReplyBody] = useState('');
   const [newSubject, setNewSubject] = useState('Portfolio Enquiry');
 
   const loadData = useCallback(async () => {
-    const [iRes, cRes] = await Promise.all([
+    const [iRes, cRes, wRes] = await Promise.all([
       apiFetch<{ inspections: Inspection[] }>('/api/inspections'),
       apiFetch<{ documents: VaultDocument[]; messages: Message[] }>('/api/communications'),
+      apiFetch<{ logs: AgentWorkLog[] }>('/api/work'),
     ]);
     setInspections(iRes.inspections);
     setDocuments(cRes.documents);
     setMessages(cRes.messages);
+    setWorkLogs(wRes.logs);
   }, []);
 
   useEffect(() => {
@@ -58,11 +61,41 @@ export function LandlordDocsComms() {
         active={tab}
         onChange={setTab}
         tabs={[
+          { id: 'work', label: 'Agent Work Updates', count: workLogs.length },
           { id: 'inspections', label: 'Inspection Reports', count: inspections.length },
           { id: 'documents', label: 'Owner Document Vault', count: documents.length },
           { id: 'messages', label: 'Direct Agent Messages', count: messages.length },
         ]}
       />
+
+      {tab === 'work' && (
+        <div className="space-y-3">
+          {workLogs.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              Your managing agent’s shared activity & progress updates on your properties will appear here.
+            </div>
+          ) : (
+            workLogs.map((w) => (
+              <div key={w.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge value={w.work_type} />
+                    <span className="text-xs font-bold text-slate-700">{w.property_name}</span>
+                  </div>
+                  <span className="text-xs text-slate-500">{formatDateSA(w.work_date)} • By {w.agent_name}</span>
+                </div>
+                <h4 className="text-base font-extrabold text-slate-900">{w.title}</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">{w.description}</p>
+                {w.outcome && (
+                  <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 inline-block">
+                    Outcome: {w.outcome}
+                  </p>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {tab === 'inspections' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

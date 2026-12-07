@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { UserPlus, ShieldCheck, Building, Phone, Mail } from 'lucide-react';
+import { UserPlus, ShieldCheck, Building, Phone, Mail, Search } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, TabBar, Modal } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
@@ -23,6 +23,7 @@ export function PeopleDirectoryView() {
   const [tab, setTab] = useState('landlords');
   const [landlords, setLandlords] = useState<LandlordRow[]>([]);
   const [tenants, setTenants] = useState<TenantRow[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
 
   const [form, setForm] = useState({
@@ -83,18 +84,34 @@ export function PeopleDirectoryView() {
         </button>
       </div>
 
-      <TabBar
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'landlords', label: 'Landlords & Trusts', count: landlords.length },
-          { id: 'tenants', label: 'Tenants', count: tenants.length },
-        ]}
-      />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <TabBar
+          active={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'landlords', label: 'Landlords & Trusts', count: landlords.length },
+            { id: 'tenants', label: 'Tenants', count: tenants.length },
+          ]}
+        />
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={`Search ${tab}...`}
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+      </div>
 
       {tab === 'landlords' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {landlords.map((l) => (
+          {landlords
+            .filter((l) =>
+              !searchQuery.trim() ||
+              `${l.name} ${l.entity_name} ${l.email} ${l.bank_name}`.toLowerCase().includes(searchQuery.toLowerCase())
+            )
+            .map((l) => (
             <div key={l.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -145,7 +162,12 @@ export function PeopleDirectoryView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {tenants.map((t) => (
+              {tenants
+                .filter((t) =>
+                  !searchQuery.trim() ||
+                  `${t.name} ${t.email} ${t.current_unit || ''} ${t.employer_or_business}`.toLowerCase().includes(searchQuery.toLowerCase())
+                )
+                .map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50">
                   <td className="py-3.5 px-5">
                     <p className="font-bold text-slate-900">{t.name}</p>

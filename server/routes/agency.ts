@@ -1,0 +1,303 @@
+import { Router } from 'express';
+import { getDb } from '../db.ts';
+import { requireRole } from '../middleware.ts';
+import type { AuthedRequest } from '../middleware.ts';
+
+export const agencyRouter = Router();
+
+agencyRouter.get('/overview', requireRole('agency'), (_req: AuthedRequest, res) => {
+  const db = getDb();
+
+  const settings = db.prepare('SELECT * FROM agency_settings WHERE id = 1').get();
+
+  // Portfolio-wide KPIs
+  const unitStats = db.prepare(`
+    SELECT
+      COUNT(*) AS total_units,
+      SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) AS occupied_units
+    FROM units
+  `).get() as { total_units: number; occupied_units: number };
+
+  const propCount = Number((db.prepare('SELECT COUNT(*) AS c FROM properties').get() as { c: number }).c);
+  const landlordCount = Number((db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'landlord'").get() as { c: number }).c);
+  const tenantCount = Number((db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'tenant'").get() as { c: number }).c);
+
+  const activeRentRoll = Number((db.prepare("SELECT COALESCE(SUM(monthly_rent), 0) AS s FROM leases WHERE status != 'Ended'").get() as { s: number }).s);
+
+  const decFinancials = db.prepare(`
+    SELECT
+      COALESCE(SUM(total_amount), 0) AS billed,
+      COALESCE(SUM(amount_paid), 0) AS collected
+    FROM invoices WHERE billing_period = '2026-12'
+  `).get() as { billed: number; collected: number };
+
+  const arrearsTotal = Number((db.prepare(`
+    SELECT COALESCE(SUM(total_amount - amount_paid), 0) AS s
+    FROM invoices WHERE status IN ('Overdue', 'Partially Paid') AND (total_amount - amount_paid) > 0
+  `).get() as { s: number }).s);
+
+  const trustRow = db.prepare(`
+    SELECT
+      COALESCE(SUM(deposit_principal), 0) AS principal,
+      COALESCE(SUM(deposit_interest_accrued), 0) AS interest
+    FROM leases WHERE status != 'Ended'
+  `).get() as { principal: number; interest: number };
+
+  const decCommission = db.prepare(`
+    SELECT
+      COALESCE(SUM(management_fee_excl_vat), 0) AS fee_excl_vat,
+      COALESCE(SUM(vat_on_fee), 0) AS vat_on_fee,
+      COALESCE(SUM(net_payout), 0) AS landlord_net_payout
+    FROM landlord_statements WHERE billing_period = '2026-12'
+  `).get() as { fee_excl_vat: number; vat_on_fee: number; landlord_net_payout: number };
+
+  // 6-Month Agency Revenue & Rent Roll trend
+  const revenueTrend = db.prepare(`
+    SELECT
+      billing_period AS period,
+      ROUND(SUM(gross_collected), 2) AS gross_collected,
+      ROUND(SUM(management_fee_excl_vat), 2) AS agency_fee_excl_vat,
+      ROUND(SUM(management_fee_excl_vat + vat_on_fee), 2) AS agency_fee_incl_vat,
+      ROUND(SUM(net_payout), 2) AS landlord_payouts
+    FROM landlord_statements
+    GROUP BY billing_period
+    ORDER BY billing_period ASC
+    LIMIT 6
+  `).all();
+
+  // Agents Team & Commission Split Performance
+  const agentsRaw = db.prepare(`
+    SELECT u.id, u.name, u.email, u.phone, u.id_or_reg_number AS ffc_number, u.avatar_initials,
+           u.branch, u.agent_split_pct, u.monthly_target, u.ffc_expiry_date,
+           (SELECT COUNT(*) FROM properties p WHERE p.assigned_agent_id = u.id) AS property_count,
+           (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id) AS unit_count,
+           (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND un.status = 'Occupied') AS occupied_units,
+           (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND l.status != 'Ended') AS managed_rent_roll,
+           (SELECT COALESCE(SUM(l.monthly_rent * (p.commission_pct / 100.0)), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND l.status != 'Ended') AS gross_monthly_commission,
+           (SELECT COUNT(*) FROM property_viewings pv WHERE LOWER(pv.agent_name) = LOWER(u.name) AND pv.status = 'Attended') AS showings_completed
+    FROM users u
+    WHERE u.role = 'agent'
+    ORDER BY managed_rent_roll DESC, u.name ASC
+  `).all() as Array<Record<string, unknown>>;
+
+  const agents: Array<Record<string, unknown>> = agentsRaw.map((a) => {
+    const grossComm = Math.round(Number(a.gross_monthly_commission || 0) * 100) / 100;
+    const splitPct = Number(a.agent_split_pct || 60);
+    const agentPayout = Math.round(grossComm * (splitPct / 100) * 100) / 100;
+    const agencyRetained = Math.round((grossComm - agentPayout) * 100) / 100;
+    const target = Number(a.monthly_target || 10000);
+    const targetPct = target > 0 ? Math.min(150, Math.round((grossComm / target) * 100)) : 0;
+    return {
+      ...a,
+      gross_monthly_commission: grossComm,
+      agent_payout: agentPayout,
+      agency_retained: agencyRetained,
+      target_attainment_pct: targetPct,
+    };
+  });
+
+  const totalAgentPayouts = agents.reduce((s, a) => s + Number(a.agent_payout), 0);
+  const totalAgencyRetained = agents.reduce((s, a) => s + Number(a.agency_retained), 0);
+
+  // Properties with assigned agent
+  const properties = db.prepare(`
+    SELECT p.id, p.name, p.category, p.suburb, p.city, p.province, p.commission_pct, p.assigned_agent_id,
+           ld.name AS landlord_name, ld.entity_name AS landlord_entity,
+           ag.name AS assigned_agent_name, ag.branch AS assigned_agent_branch,
+           (SELECT COUNT(*) FROM units u WHERE u.property_id = p.id) AS total_units,
+           (SELECT COUNT(*) FROM units u WHERE u.property_id = p.id AND u.status = 'Occupied') AS occupied_units,
+           (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units u ON u.id = l.unit_id WHERE u.property_id = p.id AND l.status != 'Ended') AS rent_roll
+    FROM properties p
+    JOIN users ld ON ld.id = p.landlord_id
+    LEFT JOIN users ag ON ag.id = p.assigned_agent_id
+    ORDER BY p.name ASC
+  `).all();
+
+  // Trust Ledger (per active lease)
+  const trustLedger = db.prepare(`
+    SELECT l.id, l.lease_code, l.trust_account_ref, l.deposit_principal, l.deposit_interest_rate,
+           l.deposit_interest_accrued, l.start_date, l.end_date, l.status,
+           un.unit_number, p.name AS property_name, t.name AS tenant_name, ld.name AS landlord_name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users t ON t.id = l.tenant_id
+    JOIN users ld ON ld.id = l.landlord_id
+    WHERE l.status != 'Ended'
+    ORDER BY l.deposit_principal DESC
+  `).all();
+
+  // Compliance & Risk Radar (Expired/Expiring COCs + Expiring Agent FFCs)
+  const cocRisks = db.prepare(`
+    SELECT c.id, c.cert_type, c.certificate_number, c.expiry_date, c.status, p.name AS property_name, p.city
+    FROM compliance_certificates c
+    JOIN properties p ON p.id = c.property_id
+    WHERE c.status IN ('Expired', 'Expiring Soon')
+    ORDER BY c.expiry_date ASC
+  `).all();
+
+  const ffcRisks = agents
+    .filter((a) => String(a.ffc_expiry_date || '') <= '2027-01-31')
+    .map((a) => ({
+      agent_id: a.id,
+      agent_name: a.name,
+      ffc_number: a.ffc_number,
+      ffc_expiry_date: a.ffc_expiry_date,
+      branch: a.branch,
+    }));
+
+  const leadStats = db.prepare(`
+    SELECT
+      COUNT(*) AS total_leads,
+      SUM(CASE WHEN temperature = 'Hot' THEN 1 ELSE 0 END) AS hot_leads,
+      SUM(CASE WHEN temperature = 'Cold' THEN 1 ELSE 0 END) AS cold_leads,
+      (SELECT COUNT(*) FROM property_viewings WHERE status = 'Scheduled') AS upcoming_viewings,
+      (SELECT COUNT(*) FROM property_viewings WHERE status = 'Attended') AS completed_viewings
+    FROM leads
+  `).get();
+
+  res.json({
+    settings,
+    kpis: {
+      totalProperties: propCount,
+      totalUnits: unitStats.total_units || 0,
+      occupiedUnits: unitStats.occupied_units || 0,
+      occupancyRate: unitStats.total_units ? Math.round(((unitStats.occupied_units || 0) / unitStats.total_units) * 100) : 0,
+      landlordCount,
+      tenantCount,
+      activeAgentCount: agents.length,
+      activeRentRoll,
+      decBilled: decFinancials.billed,
+      decCollected: decFinancials.collected,
+      collectionRate: decFinancials.billed > 0 ? Math.round((decFinancials.collected / decFinancials.billed) * 100) : 0,
+      arrearsTotal,
+      trustPrincipal: trustRow.principal,
+      trustInterest: trustRow.interest,
+      trustTotal: trustRow.principal + trustRow.interest,
+      decCommissionExclVat: decCommission.fee_excl_vat,
+      decCommissionVat: decCommission.vat_on_fee,
+      decCommissionInclVat: decCommission.fee_excl_vat + decCommission.vat_on_fee,
+      projectedAgentPayouts: Math.round(totalAgentPayouts * 100) / 100,
+      projectedAgencyRetained: Math.round(totalAgencyRetained * 100) / 100,
+    },
+    revenueTrend,
+    agents,
+    properties,
+    trustLedger,
+    cocRisks,
+    ffcRisks,
+    leadStats,
+  });
+});
+
+agencyRouter.post('/agents', requireRole('agency'), (req: AuthedRequest, res) => {
+  const { name, email, phone, ffc_number, ffc_expiry_date, branch, agent_split_pct, monthly_target } = req.body as Record<string, unknown>;
+  if (!name || !email) {
+    res.status(400).json({ error: 'Agent name and email are required' });
+    return;
+  }
+
+  const initials = String(name).trim().split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'AG';
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date
+    ) VALUES ('agent', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(name),
+    String(email),
+    String(phone || ''),
+    String(ffc_number || `FFC-2026-${Math.floor(10000 + Math.random() * 89999)}`),
+    initials,
+    `PropPulse ${String(branch || 'Cape Town')} Branch`,
+    String(branch || 'Cape Town'),
+    Number(agent_split_pct || 60),
+    Number(monthly_target || 10000),
+    String(ffc_expiry_date || '2027-12-31')
+  );
+
+  res.status(201).json({ id: Number(result.lastInsertRowid) });
+});
+
+agencyRouter.put('/agents/:id', requireRole('agency'), (req: AuthedRequest, res) => {
+  const agentId = Number(req.params.id);
+  const { branch, agent_split_pct, monthly_target, ffc_number, ffc_expiry_date, phone } = req.body as Record<string, unknown>;
+  const db = getDb();
+
+  db.prepare(`
+    UPDATE users
+    SET branch = COALESCE(?, branch),
+        agent_split_pct = COALESCE(?, agent_split_pct),
+        monthly_target = COALESCE(?, monthly_target),
+        id_or_reg_number = COALESCE(?, id_or_reg_number),
+        ffc_expiry_date = COALESCE(?, ffc_expiry_date),
+        phone = COALESCE(?, phone)
+    WHERE id = ? AND role = 'agent'
+  `).run(
+    branch !== undefined ? String(branch) : null,
+    agent_split_pct !== undefined ? Number(agent_split_pct) : null,
+    monthly_target !== undefined ? Number(monthly_target) : null,
+    ffc_number !== undefined ? String(ffc_number) : null,
+    ffc_expiry_date !== undefined ? String(ffc_expiry_date) : null,
+    phone !== undefined ? String(phone) : null,
+    agentId
+  );
+
+  res.json({ ok: true });
+});
+
+agencyRouter.put('/properties/:id/assign', requireRole('agency'), (req: AuthedRequest, res) => {
+  const propertyId = Number(req.params.id);
+  const { assigned_agent_id } = req.body as { assigned_agent_id?: number };
+  if (!assigned_agent_id) {
+    res.status(400).json({ error: 'assigned_agent_id is required' });
+    return;
+  }
+
+  const db = getDb();
+  db.prepare('UPDATE properties SET assigned_agent_id = ? WHERE id = ?').run(Number(assigned_agent_id), propertyId);
+  res.json({ ok: true });
+});
+
+agencyRouter.put('/settings', requireRole('agency'), (req: AuthedRequest, res) => {
+  const {
+    agency_name, trading_as, ppra_ffc_number, ppra_ffc_expiry, vat_number,
+    trust_bank_name, trust_account_number, default_commission_pct,
+    default_escalation_pct, default_auto_approve_limit, headquarters, principal_email,
+  } = req.body as Record<string, unknown>;
+
+  const db = getDb();
+  db.prepare(`
+    UPDATE agency_settings
+    SET agency_name = COALESCE(?, agency_name),
+        trading_as = COALESCE(?, trading_as),
+        ppra_ffc_number = COALESCE(?, ppra_ffc_number),
+        ppra_ffc_expiry = COALESCE(?, ppra_ffc_expiry),
+        vat_number = COALESCE(?, vat_number),
+        trust_bank_name = COALESCE(?, trust_bank_name),
+        trust_account_number = COALESCE(?, trust_account_number),
+        default_commission_pct = COALESCE(?, default_commission_pct),
+        default_escalation_pct = COALESCE(?, default_escalation_pct),
+        default_auto_approve_limit = COALESCE(?, default_auto_approve_limit),
+        headquarters = COALESCE(?, headquarters),
+        principal_email = COALESCE(?, principal_email),
+        updated_at = datetime('now')
+    WHERE id = 1
+  `).run(
+    agency_name !== undefined ? String(agency_name) : null,
+    trading_as !== undefined ? String(trading_as) : null,
+    ppra_ffc_number !== undefined ? String(ppra_ffc_number) : null,
+    ppra_ffc_expiry !== undefined ? String(ppra_ffc_expiry) : null,
+    vat_number !== undefined ? String(vat_number) : null,
+    trust_bank_name !== undefined ? String(trust_bank_name) : null,
+    trust_account_number !== undefined ? String(trust_account_number) : null,
+    default_commission_pct !== undefined ? Number(default_commission_pct) : null,
+    default_escalation_pct !== undefined ? Number(default_escalation_pct) : null,
+    default_auto_approve_limit !== undefined ? Number(default_auto_approve_limit) : null,
+    headquarters !== undefined ? String(headquarters) : null,
+    principal_email !== undefined ? String(principal_email) : null
+  );
+
+  res.json({ ok: true });
+});

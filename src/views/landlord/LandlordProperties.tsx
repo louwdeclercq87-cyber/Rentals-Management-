@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { MapPin, ShieldCheck, UserCheck } from 'lucide-react';
+import { MapPin, UserCheck } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
@@ -39,9 +39,9 @@ export function LandlordProperties() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-extrabold text-slate-900">My Properties, Units & Compliance</h2>
+        <h2 className="text-2xl font-extrabold text-slate-900">My Properties & Units</h2>
         <p className="text-sm text-slate-500">
-          Live tenancy schedules, statutory COC status, and shortlisted tenant applications awaiting your review.
+          Live tenancy schedules, monthly rental performance, and shortlisted tenant applications awaiting your review.
         </p>
       </div>
 
@@ -104,21 +104,6 @@ export function LandlordProperties() {
                   </div>
                 </div>
               ))}
-            </div>
-
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100">
-              <p className="text-[11px] font-bold uppercase text-slate-500 mb-2 flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Statutory Compliance Certificates
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {prop.compliance.map((c) => (
-                  <div key={c.id} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs flex items-center gap-2">
-                    <span className="font-semibold text-slate-800">{c.cert_type}</span>
-                    <span className="text-slate-400">({formatDateSA(c.expiry_date)})</span>
-                    <StatusBadge value={c.status} />
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
         ))}

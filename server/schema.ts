@@ -4,7 +4,7 @@ export function createSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      role TEXT NOT NULL CHECK(role IN ('agent', 'landlord', 'tenant')),
+      role TEXT NOT NULL CHECK(role IN ('agency', 'agent', 'landlord', 'tenant')),
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password TEXT NOT NULL DEFAULT 'demo123',
@@ -22,12 +22,34 @@ export function createSchema(db: DatabaseSync): void {
       monthly_net_income REAL NOT NULL DEFAULT 0,
       emergency_contact_name TEXT NOT NULL DEFAULT '',
       emergency_contact_phone TEXT NOT NULL DEFAULT '',
+      branch TEXT NOT NULL DEFAULT 'Cape Town',
+      agent_split_pct REAL NOT NULL DEFAULT 60.0,
+      monthly_target REAL NOT NULL DEFAULT 15000.0,
+      ffc_expiry_date TEXT NOT NULL DEFAULT '2026-12-31',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS agency_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      agency_name TEXT NOT NULL DEFAULT 'PropPulse Property Management (Pty) Ltd',
+      trading_as TEXT NOT NULL DEFAULT 'PropPulse SA',
+      ppra_ffc_number TEXT NOT NULL DEFAULT 'FFC-2026-88412',
+      ppra_ffc_expiry TEXT NOT NULL DEFAULT '2026-12-31',
+      vat_number TEXT NOT NULL DEFAULT '4091827364',
+      trust_bank_name TEXT NOT NULL DEFAULT 'First National Bank (FNB)',
+      trust_account_number TEXT NOT NULL DEFAULT '6289-4410-7741 (Sec 54 Trust)',
+      default_commission_pct REAL NOT NULL DEFAULT 8.5,
+      default_escalation_pct REAL NOT NULL DEFAULT 8.0,
+      default_auto_approve_limit REAL NOT NULL DEFAULT 2500.0,
+      headquarters TEXT NOT NULL DEFAULT 'Cape Town & Johannesburg',
+      principal_email TEXT NOT NULL DEFAULT 'pieter@proppulse.co.za',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS properties (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       landlord_id INTEGER NOT NULL REFERENCES users(id),
+      assigned_agent_id INTEGER REFERENCES users(id),
       name TEXT NOT NULL,
       category TEXT NOT NULL CHECK(category IN ('Residential', 'Commercial', 'Mixed-Use')),
       street_address TEXT NOT NULL,
@@ -76,6 +98,8 @@ export function createSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS applications (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+      lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+      viewing_id INTEGER REFERENCES property_viewings(id) ON DELETE SET NULL,
       applicant_name TEXT NOT NULL,
       applicant_email TEXT NOT NULL,
       applicant_phone TEXT NOT NULL,
@@ -258,6 +282,152 @@ export function createSchema(db: DatabaseSync): void {
       file_size TEXT NOT NULL,
       summary_content TEXT NOT NULL,
       uploaded_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS leads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'Property24',
+      status TEXT NOT NULL DEFAULT 'New Lead' CHECK(status IN ('New Lead', 'Contacted', 'Viewing Scheduled', 'Shown Property', 'Application Sent', 'Converted', 'Cold / Lost')),
+      temperature TEXT NOT NULL DEFAULT 'Warm' CHECK(temperature IN ('Hot', 'Warm', 'Cold')),
+      budget_min REAL NOT NULL DEFAULT 0,
+      budget_max REAL NOT NULL DEFAULT 0,
+      preferred_area TEXT NOT NULL DEFAULT '',
+      desired_move_in TEXT NOT NULL DEFAULT '',
+      preferred_unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      next_follow_up TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS property_viewings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER REFERENCES leads(id) ON DELETE CASCADE,
+      prospect_name TEXT NOT NULL DEFAULT '',
+      prospect_phone TEXT NOT NULL DEFAULT '',
+      prospect_email TEXT NOT NULL DEFAULT '',
+      prospect_source TEXT NOT NULL DEFAULT 'Property24',
+      property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      agent_name TEXT NOT NULL DEFAULT 'Annelize van der Merwe',
+      viewing_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Scheduled' CHECK(status IN ('Scheduled', 'Attended', 'No-Show', 'Cancelled', 'Rescheduled')),
+      interest_level TEXT NOT NULL DEFAULT 'Pending' CHECK(interest_level IN ('Hot', 'Warm', 'Cold', 'Lukewarm', 'Not Interested', 'Pending')),
+      feedback TEXT NOT NULL DEFAULT '',
+      follow_up_action TEXT NOT NULL DEFAULT '',
+      application_id INTEGER REFERENCES applications(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS social_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      platform TEXT NOT NULL UNIQUE CHECK(platform IN ('Instagram', 'Facebook', 'LinkedIn', 'TikTok', 'WhatsApp Business', 'Property24')),
+      handle TEXT NOT NULL DEFAULT '',
+      page_name TEXT NOT NULL DEFAULT '',
+      profile_url TEXT NOT NULL DEFAULT '',
+      followers_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Disconnected' CHECK(status IN ('Connected', 'Disconnected')),
+      connected_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS marketing_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      caption TEXT NOT NULL,
+      hashtags TEXT NOT NULL DEFAULT '',
+      cta_label TEXT NOT NULL DEFAULT 'Book a Viewing',
+      platforms_json TEXT NOT NULL DEFAULT '["Instagram","Facebook"]',
+      banner_theme TEXT NOT NULL DEFAULT 'emerald',
+      status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft', 'Scheduled', 'Published')),
+      scheduled_for TEXT NOT NULL DEFAULT '',
+      published_at TEXT NOT NULL DEFAULT '',
+      reach_count INTEGER NOT NULL DEFAULT 0,
+      clicks_count INTEGER NOT NULL DEFAULT 0,
+      inquiries_count INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT 'Annelize van der Merwe',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS agent_work_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      agent_name TEXT NOT NULL DEFAULT 'Annelize van der Merwe',
+      property_id INTEGER REFERENCES properties(id) ON DELETE SET NULL,
+      unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      work_type TEXT NOT NULL DEFAULT 'Property Viewing',
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      outcome TEXT NOT NULL DEFAULT '',
+      hours_spent REAL NOT NULL DEFAULT 1.0,
+      work_date TEXT NOT NULL,
+      visible_to_landlord INTEGER NOT NULL DEFAULT 1,
+      featured INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS property_share_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      created_by_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_by_name TEXT NOT NULL DEFAULT 'Annelize van der Merwe',
+      recipient_name TEXT NOT NULL DEFAULT '',
+      recipient_email TEXT NOT NULL DEFAULT '',
+      recipient_phone TEXT NOT NULL DEFAULT '',
+      custom_message TEXT NOT NULL DEFAULT '',
+      required_docs_json TEXT NOT NULL DEFAULT '["Certified South African ID / Passport","3 Months Latest Bank Statements","3 Months Latest Payslips / Proof of Income","Proof of Current Residential Address (FICA)","Signed TPN Credit Check Consent Form"]',
+      clicks_count INTEGER NOT NULL DEFAULT 0,
+      registrations_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS prospect_doc_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      share_link_id INTEGER NOT NULL REFERENCES property_share_links(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+      doc_name TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Submitted' CHECK(status IN ('Submitted', 'Verified', 'Rejected')),
+      submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(share_link_id, user_id, doc_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS agent_personal_forms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_by_agent_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_role TEXT NOT NULL CHECK(target_role IN ('tenant', 'landlord')),
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Personal Form',
+      file_name TEXT NOT NULL DEFAULT '',
+      file_size TEXT NOT NULL DEFAULT '120 KB',
+      form_content TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS agency_forms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uploaded_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      uploaded_by_name TEXT NOT NULL DEFAULT 'Pieter van Zyl',
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Lease & Mandate',
+      audience TEXT NOT NULL DEFAULT 'All Agents',
+      version TEXT NOT NULL DEFAULT 'v1.0',
+      file_name TEXT NOT NULL DEFAULT '',
+      file_size TEXT NOT NULL DEFAULT '185 KB',
+      description TEXT NOT NULL DEFAULT '',
+      form_content TEXT NOT NULL DEFAULT '',
+      is_mandatory INTEGER NOT NULL DEFAULT 0,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 }

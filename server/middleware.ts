@@ -3,7 +3,7 @@ import { getDb } from './db.ts';
 
 export interface AuthUser {
   id: number;
-  role: 'agent' | 'landlord' | 'tenant';
+  role: 'agency' | 'agent' | 'landlord' | 'tenant';
   name: string;
   email: string;
   phone: string;
@@ -20,6 +20,10 @@ export interface AuthUser {
   monthly_net_income: number;
   emergency_contact_name: string;
   emergency_contact_phone: string;
+  branch?: string;
+  agent_split_pct?: number;
+  monthly_target?: number;
+  ffc_expiry_date?: string;
 }
 
 export interface AuthedRequest extends Request {
@@ -39,7 +43,8 @@ export function attachUser(req: AuthedRequest, res: Response, next: NextFunction
     SELECT id, role, name, email, phone, id_or_reg_number, fica_status, avatar_initials,
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
            maintenance_auto_approve_limit, employer_or_business, monthly_net_income,
-           emergency_contact_name, emergency_contact_phone
+           emergency_contact_name, emergency_contact_phone, branch, agent_split_pct,
+           monthly_target, ffc_expiry_date
     FROM users WHERE id = ?
   `).get(userId) as AuthUser | undefined;
 
@@ -52,9 +57,10 @@ export function attachUser(req: AuthedRequest, res: Response, next: NextFunction
   next();
 }
 
-export function requireRole(...roles: Array<'agent' | 'landlord' | 'tenant'>) {
+export function requireRole(...roles: Array<'agency' | 'agent' | 'landlord' | 'tenant'>) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
-    if (!req.currentUser || !roles.includes(req.currentUser.role)) {
+    const allowed = roles.includes('agent') && !roles.includes('agency') ? [...roles, 'agency'] : roles;
+    if (!req.currentUser || !allowed.includes(req.currentUser.role)) {
       res.status(403).json({ error: 'Forbidden for current portal role' });
       return;
     }

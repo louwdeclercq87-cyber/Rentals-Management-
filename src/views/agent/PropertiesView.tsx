@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Building2, Plus, ShieldAlert, MapPin, BedDouble, Car, Maximize2, CheckCircle2 } from 'lucide-react';
+import { Building2, Plus, MapPin, BedDouble, Car, Maximize2, Search, Share2 } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, Modal, SlideOverDrawer } from '../../components/ui.tsx';
+import { SendPropertyLinkModal } from '../../components/SendPropertyLinkModal.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { Property, User } from '../../types.ts';
 
@@ -10,11 +11,12 @@ export function PropertiesView() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [landlords, setLandlords] = useState<User[]>([]);
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedProp, setSelectedProp] = useState<Property | null>(null);
 
   const [showAddProp, setShowAddProp] = useState(false);
   const [showAddUnit, setShowAddUnit] = useState(false);
-  const [showAddCoc, setShowAddCoc] = useState(false);
+  const [sharePropId, setSharePropId] = useState<number | null>(null);
 
   const [propForm, setPropForm] = useState({
     landlord_id: '',
@@ -46,16 +48,6 @@ export function PropertiesView() {
     listing_headline: '',
   });
 
-  const [cocForm, setCocForm] = useState({
-    cert_type: 'Electrical COC',
-    certificate_number: '',
-    issued_by: '',
-    issue_date: '2026-12-04',
-    expiry_date: '2028-12-04',
-    status: 'Valid',
-    notes: '',
-  });
-
   const loadData = useCallback(async () => {
     const [propRes, peopleRes] = await Promise.all([
       apiFetch<{ properties: Property[] }>('/api/properties'),
@@ -73,7 +65,22 @@ export function PropertiesView() {
     loadData();
   }, [loadData]);
 
-  const filtered = categoryFilter === 'All' ? properties : properties.filter((p) => p.category === categoryFilter);
+  const filtered = properties.filter((p) => {
+    if (categoryFilter === 'Freehold Houses' && !p.units.some((u) => u.unit_type === 'Freehold House')) return false;
+    if (categoryFilter === 'Apartments & Townhouses' && !p.units.some((u) => u.unit_type === 'Apartment' || u.unit_type === 'Townhouse')) return false;
+    if (categoryFilter === 'Has Vacancies' && !p.units.some((u) => u.status !== 'Occupied')) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const hit =
+        p.name.toLowerCase().includes(q) ||
+        p.suburb.toLowerCase().includes(q) ||
+        p.city.toLowerCase().includes(q) ||
+        (p.landlord_name || '').toLowerCase().includes(q) ||
+        (p.landlord_entity || '').toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
 
   async function handleAddProperty(e: React.FormEvent) {
     e.preventDefault();
@@ -100,38 +107,13 @@ export function PropertiesView() {
     }
   }
 
-  async function handleAddCoc(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedProp) return;
-    try {
-      await apiFetch('/api/properties/compliance', {
-        method: 'POST',
-        body: JSON.stringify({ ...cocForm, property_id: selectedProp.id }),
-      });
-      showToast(`Compliance certificate logged for ${selectedProp.name}`);
-      setShowAddCoc(false);
-      await loadData();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to log COC', 'error');
-    }
-  }
-
-  async function markCocRenewed(cocId: number) {
-    await apiFetch(`/api/properties/compliance/${cocId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status: 'Valid', issue_date: '2026-12-04', expiry_date: '2028-12-04' }),
-    });
-    showToast('Compliance Certificate renewed and marked Valid until Dec 2028');
-    await loadData();
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-extrabold text-slate-900">Properties, Units & Compliance (COCs)</h2>
+          <h2 className="text-2xl font-extrabold text-slate-900">Properties & Units</h2>
           <p className="text-sm text-slate-500">
-            Manage residential complexes, freehold homes, mixed-use commercial units, levies, and statutory certificates.
+            Manage residential freehold houses, townhouses, apartment complexes, levies, and unit availability.
           </p>
         </div>
         <button
@@ -142,28 +124,38 @@ export function PropertiesView() {
         </button>
       </div>
 
-      {/* Category Filter */}
-      <div className="flex gap-2">
-        {['All', 'Residential', 'Mixed-Use', 'Commercial'].map((cat) => (
-          <button
-            key={cat}
-            onClick={() => setCategoryFilter(cat)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-              categoryFilter === cat
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
+      {/* Search & Residential Filter */}
+      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by property, suburb, city, or landlord..."
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {['All', 'Freehold Houses', 'Apartments & Townhouses', 'Has Vacancies'].map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                categoryFilter === cat
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Properties Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         {filtered.map((prop) => {
           const occupied = prop.units.filter((u) => u.status === 'Occupied').length;
-          const cocAlerts = prop.compliance.filter((c) => c.status !== 'Valid').length;
           return (
             <div
               key={prop.id}
@@ -183,12 +175,21 @@ export function PropertiesView() {
                     Owner: <strong className="text-slate-800">{prop.landlord_entity || prop.landlord_name}</strong> • Mandate {prop.commission_pct}%
                   </p>
                 </div>
-                <button
-                  onClick={() => setSelectedProp(prop)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-900 hover:text-white text-xs font-bold text-slate-700 transition-colors shrink-0"
-                >
-                  360° Manage →
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => setSharePropId(prop.id)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 text-xs font-bold transition-colors flex items-center gap-1"
+                    title="Generate a gated property invite link for a lead"
+                  >
+                    <Share2 className="w-3.5 h-3.5" /> Send Link
+                  </button>
+                  <button
+                    onClick={() => setSelectedProp(prop)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-900 hover:text-white text-xs font-bold text-slate-700 transition-colors"
+                  >
+                    360° Manage →
+                  </button>
+                </div>
               </div>
 
               {/* Units preview list */}
@@ -217,15 +218,7 @@ export function PropertiesView() {
                 <span className="text-slate-600 font-medium">
                   Occupancy: <strong>{occupied}/{prop.units.length}</strong> • Levy Est: <strong>{formatZAR(prop.monthly_levy_estimate)}</strong>
                 </span>
-                {cocAlerts > 0 ? (
-                  <span className="text-rose-700 font-bold flex items-center gap-1">
-                    <ShieldAlert className="w-3.5 h-3.5" /> {cocAlerts} COC Alert{cocAlerts > 1 ? 's' : ''}
-                  </span>
-                ) : (
-                  <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> All COCs Valid
-                  </span>
-                )}
+                <span className="text-slate-500 font-medium">{prop.city}, {prop.province}</span>
               </div>
             </div>
           );
@@ -294,48 +287,6 @@ export function PropertiesView() {
                       <p className="text-sm font-extrabold text-slate-900 tabular-nums">{formatZAR(u.market_rent)}/mo</p>
                       <p className="text-[11px] text-slate-500">Deposit: {formatZAR(u.deposit_required)}</p>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Statutory Compliance COCs */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-amber-600" /> Compliance Certificates (COCs)
-                </h4>
-                <button
-                  onClick={() => setShowAddCoc(true)}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold"
-                >
-                  + Log Certificate
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {selectedProp.compliance.map((c) => (
-                  <div key={c.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs text-slate-900">{c.cert_type}</span>
-                        <StatusBadge value={c.status} />
-                      </div>
-                      <p className="text-xs text-slate-600 mt-1">
-                        Cert #: <span className="font-mono">{c.certificate_number}</span> • Issued by {c.issued_by}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Valid: {formatDateSA(c.issue_date)} → <strong>{formatDateSA(c.expiry_date)}</strong>
-                      </p>
-                      {c.notes && <p className="text-xs text-slate-500 mt-1 italic">{c.notes}</p>}
-                    </div>
-                    {c.status !== 'Valid' && (
-                      <button
-                        onClick={() => markCocRenewed(c.id)}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
-                      >
-                        Mark Renewed
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
@@ -468,46 +419,12 @@ export function PropertiesView() {
           </div>
         </form>
       </Modal>
-
-      {/* Add COC Modal */}
-      <Modal open={showAddCoc} onClose={() => setShowAddCoc(false)} title="Log Compliance Certificate (COC)">
-        <form onSubmit={handleAddCoc} className="space-y-4 text-sm">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Certificate Type</label>
-              <select value={cocForm.cert_type} onChange={(e) => setCocForm({ ...cocForm, cert_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300">
-                <option>Electrical COC</option>
-                <option>Gas COC</option>
-                <option>Water/Plumbing COC</option>
-                <option>Beetle/Entomologist</option>
-                <option>Fire Safety COC</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Certificate Number *</label>
-              <input required value={cocForm.certificate_number} onChange={(e) => setCocForm({ ...cocForm, certificate_number: e.target.value })} placeholder="ECOC-WC-12345" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">Issuing Contractor / Reg #</label>
-            <input required value={cocForm.issued_by} onChange={(e) => setCocForm({ ...cocForm, issued_by: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Issue Date</label>
-              <input type="date" value={cocForm.issue_date} onChange={(e) => setCocForm({ ...cocForm, issue_date: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Expiry Date</label>
-              <input type="date" value={cocForm.expiry_date} onChange={(e) => setCocForm({ ...cocForm, expiry_date: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setShowAddCoc(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">Cancel</button>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold">Save Certificate</button>
-          </div>
-        </form>
-      </Modal>
+      <SendPropertyLinkModal
+        open={sharePropId !== null}
+        onClose={() => setSharePropId(null)}
+        properties={properties}
+        defaultPropertyId={sharePropId}
+      />
     </div>
   );
 }

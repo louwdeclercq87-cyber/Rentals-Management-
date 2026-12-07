@@ -17,7 +17,7 @@ authRouter.get('/personas', (_req, res) => {
        WHERE l.tenant_id = u.id AND l.status != 'Ended'
        LIMIT 1) AS active_unit_label
     FROM users u
-    ORDER BY CASE u.role WHEN 'agent' THEN 1 WHEN 'landlord' THEN 2 ELSE 3 END, u.id ASC
+    ORDER BY CASE u.role WHEN 'agency' THEN 1 WHEN 'agent' THEN 2 WHEN 'landlord' THEN 3 ELSE 4 END, u.id ASC
   `).all();
 
   res.json({ personas: users });
@@ -57,13 +57,17 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
   let unpaidInvoices = 0;
   let unsignedInspections = 0;
   let pendingApplications = 0;
+  let activeLeads = 0;
+  let upcomingViewings = 0;
 
-  if (user.role === 'agent') {
+  if (user.role === 'agent' || user.role === 'agency') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0').get() as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get() as { c: number }).c);
     unpaidInvoices = Number((db.prepare("SELECT COUNT(*) AS c FROM invoices WHERE status IN ('Unpaid', 'Overdue', 'Partially Paid')").get() as { c: number }).c);
     unsignedInspections = Number((db.prepare("SELECT COUNT(*) AS c FROM inspections WHERE status IN ('Scheduled', 'Awaiting Tenant Sign-Off')").get() as { c: number }).c);
     pendingApplications = Number((db.prepare("SELECT COUNT(*) AS c FROM applications WHERE stage NOT IN ('Onboarded', 'Declined')").get() as { c: number }).c);
+    activeLeads = Number((db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status NOT IN ('Converted', 'Cold / Lost')").get() as { c: number }).c);
+    upcomingViewings = Number((db.prepare("SELECT COUNT(*) AS c FROM property_viewings WHERE status = 'Scheduled'").get() as { c: number }).c);
   } else if (user.role === 'landlord') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0').get(user.id) as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare(`
@@ -96,6 +100,8 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
       unpaidInvoices,
       unsignedInspections,
       pendingApplications,
+      activeLeads,
+      upcomingViewings,
     },
   });
 });

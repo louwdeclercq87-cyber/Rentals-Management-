@@ -11,6 +11,12 @@ import { financialsRouter } from './routes/financials.ts';
 import { maintenanceRouter } from './routes/maintenance.ts';
 import { inspectionsRouter } from './routes/inspections.ts';
 import { communicationsRouter } from './routes/communications.ts';
+import { leadsRouter } from './routes/leads.ts';
+import { agencyRouter } from './routes/agency.ts';
+import { marketingRouter } from './routes/marketing.ts';
+import { workRouter } from './routes/work.ts';
+import { shareLinksRouter } from './routes/shareLinks.ts';
+import { formsRouter } from './routes/forms.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -26,6 +32,7 @@ async function startServer(): Promise<void> {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/share-links', shareLinksRouter);
 
   // Protected / Role-Scoped API routes
   app.use('/api/dashboard', attachUser, dashboardRouter);
@@ -36,6 +43,11 @@ async function startServer(): Promise<void> {
   app.use('/api/maintenance', attachUser, maintenanceRouter);
   app.use('/api/inspections', attachUser, inspectionsRouter);
   app.use('/api/communications', attachUser, communicationsRouter);
+  app.use('/api/leads', attachUser, leadsRouter);
+  app.use('/api/agency', attachUser, agencyRouter);
+  app.use('/api/marketing', attachUser, marketingRouter);
+  app.use('/api/work', attachUser, workRouter);
+  app.use('/api/forms', attachUser, formsRouter);
 
   // API 404 JSON guard so missing API routes never fall through to SPA HTML
   app.use('/api', (_req, res) => {

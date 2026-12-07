@@ -8,6 +8,7 @@ export function LoginScreen() {
   const [password, setPassword] = useState('demo123');
   const [submitting, setSubmitting] = useState(false);
 
+  const agencies = personas.filter((p) => p.role === 'agency');
   const agents = personas.filter((p) => p.role === 'agent');
   const landlords = personas.filter((p) => p.role === 'landlord');
   const tenants = personas.filter((p) => p.role === 'tenant').slice(0, 4);
@@ -43,13 +44,36 @@ export function LoginScreen() {
             One unified platform for <span className="text-emerald-400">Agents</span>, <span className="text-amber-400">Landlords</span> & <span className="text-indigo-400">Tenants</span>.
           </h2>
           <p className="mt-4 text-sm text-slate-300 max-w-xl leading-relaxed">
-            Built for South African residential and mixed-use commercial agencies — combining rent roll billing, municipal utility recoveries, Rental Housing Act trust deposits, CPA lease renewals, contractor quote approvals, and room-by-room inspections in one live SQLite-backed system.
+            Built for South African residential rental agencies — combining rent roll billing, municipal utility recoveries, Rental Housing Act trust deposits, CPA lease renewals, contractor quote approvals, viewing calendars, social marketing, and room-by-room inspections in one live SQLite-backed system.
           </p>
 
           <div className="mt-8 space-y-5">
+            {agencies.length > 0 && (
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-violet-400 mb-2.5 flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4" /> Agency Principal Portal (Multi-Agent Oversight, Splits & Trust Audit)
+                </p>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {agencies.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => switchPersona(p.id)}
+                      className="text-left p-3.5 rounded-xl bg-slate-900/90 hover:bg-violet-950/70 border border-slate-800 hover:border-violet-500/50 transition-all flex items-center justify-between group"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-white">{p.name}</p>
+                        <p className="text-xs text-slate-400">{p.entity_name}</p>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-violet-400 group-hover:translate-x-0.5 transition-transform" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2.5 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Managing Agent Portal (Full Portfolio)
+                <ShieldCheck className="w-4 h-4" /> Managing Agent Portal (Day-to-Day Leasing & Operations)
               </p>
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {agents.map((p) => (
