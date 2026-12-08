@@ -1,7 +1,31 @@
 import { Router } from 'express';
+import type { DatabaseSync } from 'node:sqlite';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+
+// Creating an application holds a vacant unit as "Under Application".
+// Declining the last live application has to give that unit back, or it
+// stays off the market: the properties screen cannot change unit status.
+function releaseUnitIfNoLiveApplication(db: DatabaseSync, applicationId: number): void {
+  const row = db.prepare('SELECT unit_id FROM applications WHERE id = ?').get(applicationId) as { unit_id: number } | undefined;
+  if (!row) return;
+
+  db.prepare(`
+    UPDATE units
+    SET status = 'Vacant'
+    WHERE id = ?
+      AND status = 'Under Application'
+      AND NOT EXISTS (
+        SELECT 1 FROM applications
+        WHERE unit_id = units.id AND stage != 'Declined'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM leases
+        WHERE unit_id = units.id AND status != 'Ended'
+      )
+  `).run(row.unit_id);
+}
 
 export const applicationsRouter = Router();
 
@@ -201,6 +225,7 @@ applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedReq
           stage = COALESCE(?, stage)
       WHERE id = ?
     `).run(rec, nextStage, id);
+    releaseUnitIfNoLiveApplication(db, id);
     res.json({ ok: true });
     return;
   }
@@ -223,6 +248,7 @@ applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedReq
     landlord_recommendation !== undefined ? String(landlord_recommendation) : null,
     id
   );
+  releaseUnitIfNoLiveApplication(db, id);
 
   res.json({ ok: true });
 });
