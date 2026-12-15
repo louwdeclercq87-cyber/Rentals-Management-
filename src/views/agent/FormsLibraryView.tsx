@@ -1,13 +1,13 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Lock, Building2, Plus, Search, FileText, Download, Trash2, Upload, Copy, Eye,
-  ShieldCheck, Users, CheckCircle2,
+  Lock, Building2, Search, FileText, Download, Trash2, Upload, Copy, Eye,
+  ShieldCheck, Users, CheckCircle2, HardDrive, ExternalLink, RefreshCw, Link2, Unlink,
 } from 'lucide-react';
 import { apiFetch, formatDateSA } from '../../api.ts';
 import { StatCard, TabBar, Modal, EmptyState } from '../../components/ui.tsx';
 import { PrintableModal } from '../../components/PrintableModal.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
-import type { AgentPersonalForm, AgencyForm } from '../../types.ts';
+import type { AgentPersonalForm, AgencyForm, GoogleDriveConnection } from '../../types.ts';
 
 interface PersonOption {
   id: number;
@@ -45,6 +45,26 @@ export function FormsLibraryView() {
   const [agencyForms, setAgencyForms] = useState<AgencyForm[]>([]);
   const [landlords, setLandlords] = useState<PersonOption[]>([]);
   const [tenants, setTenants] = useState<PersonOption[]>([]);
+  const [personalDrive, setPersonalDrive] = useState<GoogleDriveConnection | null>(null);
+  const [agencyDrive, setAgencyDrive] = useState<GoogleDriveConnection | null>(null);
+
+  // Google Drive Modals
+  const [driveModalScope, setDriveModalScope] = useState<'personal' | 'agency' | null>(null);
+  const [driveForm, setDriveForm] = useState({
+    account_email: '',
+    folder_name: '',
+    folder_url: '',
+    oauth_client_id: '',
+    auto_sync: true,
+  });
+  const [linkingForm, setLinkingForm] = useState<{
+    scope: 'personal' | 'agency';
+    id: number;
+    title: string;
+    currentUrl: string;
+  } | null>(null);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [syncingScope, setSyncingScope] = useState<'personal' | 'agency' | null>(null);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -73,6 +93,7 @@ export function FormsLibraryView() {
     file_size: '125 KB',
     form_content: '',
     tags: '',
+    google_drive_url: '',
   });
 
   // Upload Agency Form state (Principal only)
@@ -86,6 +107,7 @@ export function FormsLibraryView() {
     description: '',
     form_content: '',
     is_mandatory: false,
+    google_drive_url: '',
   });
 
   // Copy Agency Form -> Personal Vault state
@@ -94,14 +116,17 @@ export function FormsLibraryView() {
   const [copyCustomTitle, setCopyCustomTitle] = useState('');
 
   const loadData = useCallback(async () => {
-    const [pRes, aRes] = await Promise.all([
+    const [pRes, aRes, dRes] = await Promise.all([
       apiFetch<{ forms: AgentPersonalForm[]; landlords: PersonOption[]; tenants: PersonOption[] }>('/api/forms/personal'),
       apiFetch<{ forms: AgencyForm[] }>('/api/forms/agency'),
+      apiFetch<{ personalConnection: GoogleDriveConnection | null; agencyConnection: GoogleDriveConnection | null }>('/api/forms/drive-connections'),
     ]);
     setPersonalForms(pRes.forms || []);
     setLandlords(pRes.landlords || []);
     setTenants(pRes.tenants || []);
     setAgencyForms(aRes.forms || []);
+    setPersonalDrive(dRes.personalConnection || null);
+    setAgencyDrive(dRes.agencyConnection || null);
 
     if (!personalForm.target_user_id && pRes.landlords.length > 0) {
       setPersonalForm((prev) => ({ ...prev, target_user_id: String(pRes.landlords[0].id) }));
@@ -110,6 +135,90 @@ export function FormsLibraryView() {
       setCopyTargetUserId(String(pRes.tenants[0].id));
     }
   }, [personalForm.target_user_id, copyTargetUserId]);
+
+  function openDriveModal(scope: 'personal' | 'agency') {
+    const existing = scope === 'personal' ? personalDrive : agencyDrive;
+    setDriveModalScope(scope);
+    setDriveForm({
+      account_email: existing?.account_email || user?.email || '',
+      folder_name:
+        existing?.folder_name ||
+        (scope === 'personal'
+          ? `${user?.name || 'Agent'} — Private Client Forms`
+          : 'PropPulse SA — Official Agency Forms'),
+      folder_url: existing?.folder_url || '',
+      oauth_client_id: existing?.oauth_client_id || '',
+      auto_sync: existing ? existing.auto_sync === 1 : true,
+    });
+  }
+
+  async function handleSaveDriveConnection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!driveModalScope) return;
+    try {
+      await apiFetch(`/api/forms/drive-connections/${driveModalScope}`, {
+        method: 'PUT',
+        body: JSON.stringify(driveForm),
+      });
+      showToast(
+        driveModalScope === 'personal'
+          ? 'Your private Google Drive is now connected!'
+          : 'Agency Shared Google Drive is now connected for all agents!'
+      );
+      setDriveModalScope(null);
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to connect Google Drive', 'error');
+    }
+  }
+
+  async function handleDisconnectDrive(scope: 'personal' | 'agency') {
+    if (!confirm(`Disconnect ${scope === 'personal' ? 'your personal' : 'the agency'} Google Drive? Existing forms remain safely stored in PropPulse SA.`)) return;
+    try {
+      await apiFetch(`/api/forms/drive-connections/${scope}`, { method: 'DELETE' });
+      showToast('Google Drive disconnected.');
+      setDriveModalScope(null);
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to disconnect', 'error');
+    }
+  }
+
+  async function handleSyncAllDrive(scope: 'personal' | 'agency') {
+    setSyncingScope(scope);
+    try {
+      const res = await apiFetch<{ syncedCount: number }>(`/api/forms/drive-connections/${scope}/sync-all`, {
+        method: 'POST',
+      });
+      showToast(
+        res.syncedCount > 0
+          ? `Synced ${res.syncedCount} form(s) to ${scope === 'personal' ? 'your Personal' : 'the Agency'} Google Drive!`
+          : `All ${scope === 'personal' ? 'personal' : 'agency'} forms are already synced to Google Drive.`
+      );
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sync failed', 'error');
+    } finally {
+      setSyncingScope(null);
+    }
+  }
+
+  async function handleSaveFormDriveLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!linkingForm) return;
+    try {
+      await apiFetch(`/api/forms/${linkingForm.scope}/${linkingForm.id}/drive-link`, {
+        method: 'PUT',
+        body: JSON.stringify({ google_drive_url: linkUrlInput }),
+      });
+      showToast(`Linked "${linkingForm.title}" to Google Drive!`);
+      setLinkingForm(null);
+      setLinkUrlInput('');
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to link form to Google Drive', 'error');
+    }
+  }
 
   useEffect(() => {
     loadData();
@@ -143,11 +252,12 @@ export function FormsLibraryView() {
           file_size: personalForm.file_size,
           form_content: personalForm.form_content,
           tags: personalForm.tags,
+          google_drive_url: personalForm.google_drive_url,
         }),
       });
       showToast(`Private form "${personalForm.title}" saved to your personal vault.`);
       setShowAddPersonal(false);
-      setPersonalForm((prev) => ({ ...prev, title: '', file_name: '', form_content: '', tags: '' }));
+      setPersonalForm((prev) => ({ ...prev, title: '', file_name: '', form_content: '', tags: '', google_drive_url: '' }));
       await loadData();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save personal form', 'error');
@@ -184,6 +294,7 @@ export function FormsLibraryView() {
         description: '',
         form_content: '',
         is_mandatory: false,
+        google_drive_url: '',
       });
       await loadData();
     } catch (err) {
@@ -364,20 +475,67 @@ export function FormsLibraryView() {
       {/* TAB 1: AGENT PERSONAL FORMS VAULT (STRICTLY PRIVATE TO CREATOR) */}
       {tab === 'personal' && (
         <div className="space-y-4">
-          {/* Privacy Assurance Banner */}
-          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-950">
-            <div className="flex items-center gap-2 font-semibold">
-              <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                <strong>Private Agent Vault:</strong> Forms added here are linked to your account (<strong>{user?.name}</strong>). Other agents, the agency principal, landlords, and tenants cannot see them.
-              </span>
+          {/* Privacy Assurance + Personal Google Drive Banner */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-950">
+              <div className="flex items-center gap-2 font-semibold">
+                <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  <strong>Private Agent Vault:</strong> Linked strictly to <strong>{user?.name}</strong> — other agents, the principal, landlords, and tenants cannot see these forms.
+                </span>
+              </div>
             </div>
-            <button
-              onClick={() => setShowAddPersonal(true)}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 self-start sm:self-auto shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Form
-            </button>
+
+            <div className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${personalDrive ? 'bg-blue-50/80 border-blue-200 text-blue-950' : 'bg-white border-slate-200 text-slate-700'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <HardDrive className={`w-4 h-4 shrink-0 ${personalDrive ? 'text-blue-600' : 'text-slate-400'}`} />
+                <div className="min-w-0">
+                  <p className="font-extrabold flex items-center gap-1.5">
+                    {personalDrive ? 'Personal Google Drive Connected' : 'Connect Your Personal Google Drive'}
+                    {personalDrive && <span className="w-2 h-2 rounded-full bg-emerald-500" />}
+                  </p>
+                  <p className="text-[11px] opacity-80 truncate">
+                    {personalDrive
+                      ? `${personalDrive.folder_name} (${personalDrive.account_email})`
+                      : 'Sync your private client forms to your own Google Drive folder.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {personalDrive ? (
+                  <>
+                    <a
+                      href={personalDrive.folder_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Open Drive
+                    </a>
+                    <button
+                      onClick={() => handleSyncAllDrive('personal')}
+                      disabled={syncingScope === 'personal'}
+                      className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingScope === 'personal' ? 'animate-spin' : ''}`} /> Sync All
+                    </button>
+                    <button
+                      onClick={() => openDriveModal('personal')}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold"
+                    >
+                      Settings
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => openDriveModal('personal')}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1.5"
+                  >
+                    <HardDrive className="w-3.5 h-3.5" /> Connect Google Drive
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Filters */}
@@ -482,7 +640,29 @@ export function FormsLibraryView() {
                     <span className="text-[11px] text-slate-400 truncate">
                       {f.target_entity_name || f.target_user_email}
                     </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {f.google_drive_url ? (
+                        <a
+                          href={f.google_drive_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold inline-flex items-center gap-1"
+                          title="Open in Google Drive"
+                        >
+                          <HardDrive className="w-3.5 h-3.5" /> Drive
+                        </a>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setLinkingForm({ scope: 'personal', id: f.id, title: f.title, currentUrl: '' });
+                            setLinkUrlInput(personalDrive?.folder_url || '');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 font-bold inline-flex items-center gap-1"
+                          title="Link or sync to Google Drive"
+                        >
+                          <Link2 className="w-3.5 h-3.5" /> Link Drive
+                        </button>
+                      )}
                       <button
                         onClick={() =>
                           setPreviewForm({
@@ -524,21 +704,71 @@ export function FormsLibraryView() {
       {/* TAB 2: AGENCY FORMS DATABASE (PRINCIPAL UPLOADS, WHOLE AGENCY USES) */}
       {tab === 'agency' && (
         <div className="space-y-4">
-          <div className="p-3.5 rounded-2xl bg-violet-50 border border-violet-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-violet-950">
-            <div className="flex items-center gap-2 font-semibold">
-              <Building2 className="w-4 h-4 text-violet-600 shrink-0" />
-              <span>
-                <strong>Agency Forms Database:</strong> Official PropPulse SA templates uploaded by the Agency Principal for all managing agents to download and use.
-              </span>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-2xl bg-violet-50 border border-violet-200 flex items-center justify-between gap-2 text-xs text-violet-950">
+              <div className="flex items-center gap-2 font-semibold">
+                <Building2 className="w-4 h-4 text-violet-600 shrink-0" />
+                <span>
+                  <strong>Agency Forms Database:</strong> Official PropPulse SA templates uploaded by the Agency Principal for all managing agents to download and use.
+                </span>
+              </div>
             </div>
-            {isPrincipal && (
-              <button
-                onClick={() => setShowUploadAgency(true)}
-                className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold inline-flex items-center gap-1 self-start sm:self-auto shrink-0"
-              >
-                <Upload className="w-3.5 h-3.5" /> Upload New Agency Form
-              </button>
-            )}
+
+            <div className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${agencyDrive ? 'bg-blue-50/80 border-blue-200 text-blue-950' : 'bg-white border-slate-200 text-slate-700'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <HardDrive className={`w-4 h-4 shrink-0 ${agencyDrive ? 'text-blue-600' : 'text-slate-400'}`} />
+                <div className="min-w-0">
+                  <p className="font-extrabold flex items-center gap-1.5">
+                    {agencyDrive ? 'Agency Google Drive Connected' : 'Agency Shared Google Drive'}
+                    {agencyDrive && <span className="w-2 h-2 rounded-full bg-emerald-500" />}
+                  </p>
+                  <p className="text-[11px] opacity-80 truncate">
+                    {agencyDrive
+                      ? `${agencyDrive.folder_name} (${agencyDrive.account_email})`
+                      : isPrincipal
+                      ? 'Connect a shared Google Drive folder for official agency forms.'
+                      : 'Ask your Agency Principal to connect the shared Agency Google Drive.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {agencyDrive && (
+                  <a
+                    href={agencyDrive.folder_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Open Agency Drive
+                  </a>
+                )}
+                {isPrincipal && agencyDrive && (
+                  <>
+                    <button
+                      onClick={() => handleSyncAllDrive('agency')}
+                      disabled={syncingScope === 'agency'}
+                      className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingScope === 'agency' ? 'animate-spin' : ''}`} /> Sync All
+                    </button>
+                    <button
+                      onClick={() => openDriveModal('agency')}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold"
+                    >
+                      Settings
+                    </button>
+                  </>
+                )}
+                {isPrincipal && !agencyDrive && (
+                  <button
+                    onClick={() => openDriveModal('agency')}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1.5"
+                  >
+                    <HardDrive className="w-3.5 h-3.5" /> Connect Agency Drive
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Search & Category Filters */}
@@ -614,6 +844,27 @@ export function FormsLibraryView() {
                       Uploaded by {f.uploaded_by_name}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {f.google_drive_url ? (
+                        <a
+                          href={f.google_drive_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold inline-flex items-center gap-1"
+                          title="Open official form in Google Drive"
+                        >
+                          <HardDrive className="w-3.5 h-3.5" /> Drive
+                        </a>
+                      ) : isPrincipal ? (
+                        <button
+                          onClick={() => {
+                            setLinkingForm({ scope: 'agency', id: f.id, title: f.title, currentUrl: '' });
+                            setLinkUrlInput(agencyDrive?.folder_url || '');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 font-bold inline-flex items-center gap-1"
+                        >
+                          <Link2 className="w-3.5 h-3.5" /> Link Drive
+                        </button>
+                      ) : null}
                       <button
                         onClick={() =>
                           setPreviewForm({
@@ -763,6 +1014,16 @@ export function FormsLibraryView() {
           </div>
 
           <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Google Drive / Google Docs Link (Optional)</label>
+            <input
+              value={personalForm.google_drive_url}
+              onChange={(e) => setPersonalForm({ ...personalForm, google_drive_url: e.target.value })}
+              placeholder={personalDrive ? `Auto-links to ${personalDrive.folder_name} if left blank` : 'https://drive.google.com/file/d/...'}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">Form Content / Private Notes</label>
             <textarea
               rows={4}
@@ -855,6 +1116,16 @@ export function FormsLibraryView() {
                 }
               }}
               className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-violet-50 file:font-bold file:text-violet-700"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Google Drive / Google Docs File URL (Optional)</label>
+            <input
+              value={agencyForm.google_drive_url}
+              onChange={(e) => setAgencyForm({ ...agencyForm, google_drive_url: e.target.value })}
+              placeholder={agencyDrive ? `Auto-links to ${agencyDrive.folder_name} if left blank` : 'https://drive.google.com/file/d/...'}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
             />
           </div>
 
@@ -954,6 +1225,131 @@ export function FormsLibraryView() {
               </button>
               <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
                 Save to My Personal Forms
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* MODAL 4: CONNECT / CONFIGURE GOOGLE DRIVE */}
+      <Modal
+        open={Boolean(driveModalScope)}
+        onClose={() => setDriveModalScope(null)}
+        title={
+          driveModalScope === 'personal'
+            ? 'Connect Your Personal Google Drive'
+            : 'Connect Agency Shared Google Drive'
+        }
+        subtitle={
+          driveModalScope === 'personal'
+            ? `Private to ${user?.name || 'you'} — only you can access this Google Drive link and your personal forms.`
+            : 'Shared across PropPulse SA — all agents will be able to open official agency forms directly in Google Drive.'
+        }
+      >
+        {driveModalScope && (
+          <form onSubmit={handleSaveDriveConnection} className="space-y-4 text-sm">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Google Drive Account Email *</label>
+              <input
+                required
+                type="email"
+                value={driveForm.account_email}
+                onChange={(e) => setDriveForm({ ...driveForm, account_email: e.target.value })}
+                placeholder="e.g. annelize@gmail.com"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Drive Folder Name *</label>
+              <input
+                required
+                value={driveForm.folder_name}
+                onChange={(e) => setDriveForm({ ...driveForm, folder_name: e.target.value })}
+                placeholder="e.g. PropPulse SA — Official Agency Forms"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Google Drive Folder URL or Folder ID *</label>
+              <input
+                required
+                value={driveForm.folder_url}
+                onChange={(e) => setDriveForm({ ...driveForm, folder_url: e.target.value })}
+                placeholder="https://drive.google.com/drive/folders/1AbC..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Open your folder in Google Drive, copy the browser URL, and paste it here.
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Google Cloud OAuth Client ID (Optional)</label>
+              <input
+                value={driveForm.oauth_client_id}
+                onChange={(e) => setDriveForm({ ...driveForm, oauth_client_id: e.target.value })}
+                placeholder="xxxxxx.apps.googleusercontent.com (optional)"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={driveForm.auto_sync}
+                onChange={(e) => setDriveForm({ ...driveForm, auto_sync: e.target.checked })}
+              />
+              Automatically link newly uploaded forms to this Google Drive folder
+            </label>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              {(driveModalScope === 'personal' ? personalDrive : agencyDrive) ? (
+                <button
+                  type="button"
+                  onClick={() => handleDisconnectDrive(driveModalScope)}
+                  className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Unlink className="w-3.5 h-3.5" /> Disconnect
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setDriveModalScope(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+                  Cancel
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                  <HardDrive className="w-3.5 h-3.5" /> Save Google Drive Link
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* MODAL 5: LINK INDIVIDUAL FORM TO GOOGLE DRIVE URL */}
+      <Modal
+        open={Boolean(linkingForm)}
+        onClose={() => setLinkingForm(null)}
+        title="Link Form to Google Drive"
+        subtitle={linkingForm ? linkingForm.title : ''}
+      >
+        {linkingForm && (
+          <form onSubmit={handleSaveFormDriveLink} className="space-y-4 text-sm">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Google Drive / Google Docs File or Folder URL *</label>
+              <input
+                required
+                value={linkUrlInput}
+                onChange={(e) => setLinkUrlInput(e.target.value)}
+                placeholder="https://drive.google.com/file/d/... or https://docs.google.com/document/d/..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setLinkingForm(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+                Save Drive Link
               </button>
             </div>
           </form>

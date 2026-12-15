@@ -5,6 +5,182 @@ import type { AuthedRequest } from '../middleware.ts';
 
 export const formsRouter = Router();
 
+function extractGoogleDriveId(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  if (folderMatch) return folderMatch[1];
+  const fileMatch = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileMatch) return fileMatch[1];
+  const idParam = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idParam) return idParam[1];
+  if (/^[a-zA-Z0-9_-]{12,}$/.test(trimmed)) return trimmed;
+  return '';
+}
+
+function normalizeDriveFolderUrl(input: string, folderId: string): string {
+  const trimmed = input.trim();
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  if (folderId) return `https://drive.google.com/drive/folders/${folderId}`;
+  return 'https://drive.google.com/drive/my-drive';
+}
+
+// ============================================================================
+// 0. GOOGLE DRIVE CONNECTIONS (PERSONAL = PRIVATE PER AGENT, AGENCY = PRINCIPAL)
+// ============================================================================
+
+formsRouter.get('/drive-connections', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const db = getDb();
+
+  const personalConnection = db.prepare(`
+    SELECT * FROM google_drive_connections
+    WHERE scope = 'personal' AND owner_user_id = ?
+    LIMIT 1
+  `).get(user.id) as Record<string, unknown> | undefined;
+
+  const agencyConnection = db.prepare(`
+    SELECT * FROM google_drive_connections
+    WHERE scope = 'agency'
+    ORDER BY id DESC
+    LIMIT 1
+  `).get() as Record<string, unknown> | undefined;
+
+  res.json({
+    personalConnection: personalConnection || null,
+    agencyConnection: agencyConnection || null,
+  });
+});
+
+formsRouter.put('/drive-connections/personal', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const { account_email, folder_name, folder_url, oauth_client_id, auto_sync } = req.body as Record<string, unknown>;
+  const rawUrl = String(folder_url || '').trim();
+  const folderId = extractGoogleDriveId(rawUrl);
+  const normalizedUrl = normalizeDriveFolderUrl(rawUrl, folderId);
+
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO google_drive_connections (
+      scope, owner_user_id, account_email, folder_name, folder_url, folder_id,
+      oauth_client_id, auto_sync, status, connected_at
+    ) VALUES ('personal', ?, ?, ?, ?, ?, ?, ?, 'Connected', datetime('now'))
+    ON CONFLICT(scope, owner_user_id)
+    DO UPDATE SET
+      account_email = excluded.account_email,
+      folder_name = excluded.folder_name,
+      folder_url = excluded.folder_url,
+      folder_id = excluded.folder_id,
+      oauth_client_id = excluded.oauth_client_id,
+      auto_sync = excluded.auto_sync,
+      status = 'Connected',
+      connected_at = datetime('now')
+  `).run(
+    user.id,
+    String(account_email || user.email).trim(),
+    String(folder_name || `${user.name} — Private Forms`).trim(),
+    normalizedUrl,
+    folderId,
+    String(oauth_client_id || '').trim(),
+    auto_sync === false ? 0 : 1
+  );
+
+  const saved = db.prepare("SELECT * FROM google_drive_connections WHERE scope = 'personal' AND owner_user_id = ?").get(user.id);
+  res.json({ ok: true, connection: saved });
+});
+
+formsRouter.delete('/drive-connections/personal', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const db = getDb();
+  db.prepare("DELETE FROM google_drive_connections WHERE scope = 'personal' AND owner_user_id = ?").run(user.id);
+  res.json({ ok: true });
+});
+
+// STRICTLY Principal-only for Agency Shared Google Drive
+formsRouter.put('/drive-connections/agency', requireRole('agency'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const { account_email, folder_name, folder_url, oauth_client_id, auto_sync } = req.body as Record<string, unknown>;
+  const rawUrl = String(folder_url || '').trim();
+  const folderId = extractGoogleDriveId(rawUrl);
+  const normalizedUrl = normalizeDriveFolderUrl(rawUrl, folderId);
+
+  const db = getDb();
+  db.prepare("DELETE FROM google_drive_connections WHERE scope = 'agency'").run();
+  db.prepare(`
+    INSERT INTO google_drive_connections (
+      scope, owner_user_id, account_email, folder_name, folder_url, folder_id,
+      oauth_client_id, auto_sync, status, connected_at
+    ) VALUES ('agency', ?, ?, ?, ?, ?, ?, ?, 'Connected', datetime('now'))
+  `).run(
+    user.id,
+    String(account_email || user.email).trim(),
+    String(folder_name || 'PropPulse SA — Official Agency Forms').trim(),
+    normalizedUrl,
+    folderId,
+    String(oauth_client_id || '').trim(),
+    auto_sync === false ? 0 : 1
+  );
+
+  const saved = db.prepare("SELECT * FROM google_drive_connections WHERE scope = 'agency' ORDER BY id DESC LIMIT 1").get();
+  res.json({ ok: true, connection: saved });
+});
+
+formsRouter.delete('/drive-connections/agency', requireRole('agency'), (_req: AuthedRequest, res) => {
+  const db = getDb();
+  db.prepare("DELETE FROM google_drive_connections WHERE scope = 'agency'").run();
+  res.json({ ok: true });
+});
+
+formsRouter.post('/drive-connections/:scope/sync-all', requireRole('agent'), (req: AuthedRequest, res) => {
+  const scope = String(req.params.scope || '');
+  const user = req.currentUser!;
+  const db = getDb();
+
+  if (scope === 'agency') {
+    if (user.role !== 'agency') {
+      res.status(403).json({ error: 'Only the Agency Principal can sync the Agency Forms Google Drive.' });
+      return;
+    }
+    const conn = db.prepare("SELECT * FROM google_drive_connections WHERE scope = 'agency' ORDER BY id DESC LIMIT 1").get() as Record<string, unknown> | undefined;
+    if (!conn) {
+      res.status(400).json({ error: 'Connect an Agency Google Drive folder first.' });
+      return;
+    }
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const upd = db.prepare(`
+      UPDATE agency_forms
+      SET google_drive_url = CASE WHEN google_drive_url = '' THEN ? ELSE google_drive_url END,
+          google_drive_file_id = CASE WHEN google_drive_file_id = '' THEN ? ELSE google_drive_file_id END,
+          google_drive_synced_at = ?
+      WHERE google_drive_synced_at = '' OR google_drive_url = ''
+    `).run(String(conn.folder_url), String(conn.folder_id || ''), now);
+    db.prepare('UPDATE google_drive_connections SET last_synced_at = ? WHERE id = ?').run(now, Number(conn.id));
+    res.json({ ok: true, syncedCount: Number(upd.changes), lastSyncedAt: now });
+    return;
+  }
+
+  if (scope === 'personal') {
+    const conn = db.prepare("SELECT * FROM google_drive_connections WHERE scope = 'personal' AND owner_user_id = ?").get(user.id) as Record<string, unknown> | undefined;
+    if (!conn) {
+      res.status(400).json({ error: 'Connect your personal Google Drive folder first.' });
+      return;
+    }
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const upd = db.prepare(`
+      UPDATE agent_personal_forms
+      SET google_drive_url = CASE WHEN google_drive_url = '' THEN ? ELSE google_drive_url END,
+          google_drive_file_id = CASE WHEN google_drive_file_id = '' THEN ? ELSE google_drive_file_id END,
+          google_drive_synced_at = ?
+      WHERE created_by_agent_id = ? AND (google_drive_synced_at = '' OR google_drive_url = '')
+    `).run(String(conn.folder_url), String(conn.folder_id || ''), now, user.id);
+    db.prepare('UPDATE google_drive_connections SET last_synced_at = ? WHERE id = ?').run(now, Number(conn.id));
+    res.json({ ok: true, syncedCount: Number(upd.changes), lastSyncedAt: now });
+    return;
+  }
+
+  res.status(400).json({ error: 'Invalid sync scope' });
+});
+
 // ============================================================================
 // 1. AGENT PERSONAL FORMS VAULT (STRICTLY PRIVATE TO CREATING AGENT ONLY)
 // ============================================================================
@@ -58,6 +234,7 @@ formsRouter.post('/personal', requireRole('agent'), (req: AuthedRequest, res) =>
     file_size,
     form_content,
     tags,
+    google_drive_url,
   } = req.body as Record<string, unknown>;
 
   if (!target_user_id || !title || !String(title).trim()) {
@@ -82,11 +259,24 @@ formsRouter.post('/personal', requireRole('agent'), (req: AuthedRequest, res) =>
     String(file_name || '').trim() ||
     `${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`;
 
+  let driveUrl = String(google_drive_url || '').trim();
+  let driveFileId = extractGoogleDriveId(driveUrl);
+  let syncedAt = driveUrl ? new Date().toISOString().slice(0, 19).replace('T', ' ') : '';
+
+  if (!driveUrl) {
+    const personalConn = db.prepare("SELECT folder_url, folder_id, auto_sync FROM google_drive_connections WHERE scope = 'personal' AND owner_user_id = ?").get(user.id) as { folder_url: string; folder_id: string; auto_sync: number } | undefined;
+    if (personalConn && personalConn.auto_sync === 1) {
+      driveUrl = personalConn.folder_url;
+      driveFileId = personalConn.folder_id || '';
+      syncedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    }
+  }
+
   const result = db.prepare(`
     INSERT INTO agent_personal_forms (
       created_by_agent_id, target_user_id, target_role, title, category,
-      file_name, file_size, form_content, tags
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      file_name, file_size, form_content, tags, google_drive_url, google_drive_file_id, google_drive_synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     user.id,
     targetUser.id,
@@ -96,14 +286,47 @@ formsRouter.post('/personal', requireRole('agent'), (req: AuthedRequest, res) =>
     resolvedFileName,
     String(file_size || '120 KB').trim(),
     String(form_content || '').trim(),
-    String(tags || '').trim()
+    String(tags || '').trim(),
+    driveUrl,
+    driveFileId,
+    syncedAt
   );
 
   res.status(201).json({
     id: Number(result.lastInsertRowid),
     target_role: targetUser.role,
     target_user_name: targetUser.name,
+    google_drive_url: driveUrl,
   });
+});
+
+formsRouter.put('/personal/:id/drive-link', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const formId = Number(req.params.id);
+  const { google_drive_url } = req.body as { google_drive_url?: string };
+  const db = getDb();
+
+  const existing = db.prepare('SELECT id FROM agent_personal_forms WHERE id = ? AND created_by_agent_id = ?').get(formId, user.id) as { id: number } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Personal form not found or access denied.' });
+    return;
+  }
+
+  let resolvedUrl = String(google_drive_url || '').trim();
+  if (!resolvedUrl) {
+    const conn = db.prepare("SELECT folder_url FROM google_drive_connections WHERE scope = 'personal' AND owner_user_id = ?").get(user.id) as { folder_url: string } | undefined;
+    resolvedUrl = conn?.folder_url || '';
+  }
+  const fileId = extractGoogleDriveId(resolvedUrl);
+  const syncedAt = resolvedUrl ? new Date().toISOString().slice(0, 19).replace('T', ' ') : '';
+
+  db.prepare(`
+    UPDATE agent_personal_forms
+    SET google_drive_url = ?, google_drive_file_id = ?, google_drive_synced_at = ?
+    WHERE id = ? AND created_by_agent_id = ?
+  `).run(resolvedUrl, fileId, syncedAt, formId, user.id);
+
+  res.json({ ok: true, google_drive_url: resolvedUrl, google_drive_file_id: fileId, google_drive_synced_at: syncedAt });
 });
 
 formsRouter.delete('/personal/:id', requireRole('agent'), (req: AuthedRequest, res) => {
@@ -149,6 +372,7 @@ formsRouter.post('/agency', requireRole('agency'), (req: AuthedRequest, res) => 
     description,
     form_content,
     is_mandatory,
+    google_drive_url,
   } = req.body as Record<string, unknown>;
 
   if (!title || !String(title).trim()) {
@@ -162,11 +386,25 @@ formsRouter.post('/agency', requireRole('agency'), (req: AuthedRequest, res) => 
     String(file_name || '').trim() ||
     `${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`;
 
+  let driveUrl = String(google_drive_url || '').trim();
+  let driveFileId = extractGoogleDriveId(driveUrl);
+  let syncedAt = driveUrl ? new Date().toISOString().slice(0, 19).replace('T', ' ') : '';
+
+  if (!driveUrl) {
+    const agencyConn = db.prepare("SELECT folder_url, folder_id, auto_sync FROM google_drive_connections WHERE scope = 'agency' ORDER BY id DESC LIMIT 1").get() as { folder_url: string; folder_id: string; auto_sync: number } | undefined;
+    if (agencyConn && agencyConn.auto_sync === 1) {
+      driveUrl = agencyConn.folder_url;
+      driveFileId = agencyConn.folder_id || '';
+      syncedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    }
+  }
+
   const result = db.prepare(`
     INSERT INTO agency_forms (
       uploaded_by_user_id, uploaded_by_name, title, category, audience, version,
-      file_name, file_size, description, form_content, is_mandatory
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      file_name, file_size, description, form_content, is_mandatory,
+      google_drive_url, google_drive_file_id, google_drive_synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     user.id,
     user.name,
@@ -178,10 +416,42 @@ formsRouter.post('/agency', requireRole('agency'), (req: AuthedRequest, res) => 
     String(file_size || '185 KB').trim(),
     String(description || '').trim(),
     String(form_content || '').trim(),
-    is_mandatory ? 1 : 0
+    is_mandatory ? 1 : 0,
+    driveUrl,
+    driveFileId,
+    syncedAt
   );
 
-  res.status(201).json({ id: Number(result.lastInsertRowid) });
+  res.status(201).json({ id: Number(result.lastInsertRowid), google_drive_url: driveUrl });
+});
+
+// STRICTLY Principal-only: link/sync an agency form to a Google Drive URL
+formsRouter.put('/agency/:id/drive-link', requireRole('agency'), (req: AuthedRequest, res) => {
+  const formId = Number(req.params.id);
+  const { google_drive_url } = req.body as { google_drive_url?: string };
+  const db = getDb();
+
+  const existing = db.prepare('SELECT id FROM agency_forms WHERE id = ?').get(formId) as { id: number } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Agency form not found.' });
+    return;
+  }
+
+  let resolvedUrl = String(google_drive_url || '').trim();
+  if (!resolvedUrl) {
+    const conn = db.prepare("SELECT folder_url FROM google_drive_connections WHERE scope = 'agency' ORDER BY id DESC LIMIT 1").get() as { folder_url: string } | undefined;
+    resolvedUrl = conn?.folder_url || '';
+  }
+  const fileId = extractGoogleDriveId(resolvedUrl);
+  const syncedAt = resolvedUrl ? new Date().toISOString().slice(0, 19).replace('T', ' ') : '';
+
+  db.prepare(`
+    UPDATE agency_forms
+    SET google_drive_url = ?, google_drive_file_id = ?, google_drive_synced_at = ?
+    WHERE id = ?
+  `).run(resolvedUrl, fileId, syncedAt, formId);
+
+  res.json({ ok: true, google_drive_url: resolvedUrl, google_drive_file_id: fileId, google_drive_synced_at: syncedAt });
 });
 
 // Track agency form download/usage

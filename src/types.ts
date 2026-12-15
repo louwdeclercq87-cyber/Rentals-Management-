@@ -664,6 +664,9 @@ export interface AgentPersonalForm {
   file_size: string;
   form_content: string;
   tags: string;
+  google_drive_url?: string;
+  google_drive_file_id?: string;
+  google_drive_synced_at?: string;
   created_at: string;
 }
 
@@ -681,5 +684,23 @@ export interface AgencyForm {
   form_content: string;
   is_mandatory: number;
   download_count: number;
+  google_drive_url?: string;
+  google_drive_file_id?: string;
+  google_drive_synced_at?: string;
   created_at: string;
+}
+
+export interface GoogleDriveConnection {
+  id: number;
+  scope: 'personal' | 'agency';
+  owner_user_id: number;
+  account_email: string;
+  folder_name: string;
+  folder_url: string;
+  folder_id: string;
+  oauth_client_id: string;
+  auto_sync: number;
+  status: 'Connected' | 'Disconnected';
+  connected_at: string;
+  last_synced_at: string;
 }

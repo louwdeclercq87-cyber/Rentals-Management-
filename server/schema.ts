@@ -410,6 +410,9 @@ export function createSchema(db: DatabaseSync): void {
       file_size TEXT NOT NULL DEFAULT '120 KB',
       form_content TEXT NOT NULL DEFAULT '',
       tags TEXT NOT NULL DEFAULT '',
+      google_drive_url TEXT NOT NULL DEFAULT '',
+      google_drive_file_id TEXT NOT NULL DEFAULT '',
+      google_drive_synced_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -427,7 +430,26 @@ export function createSchema(db: DatabaseSync): void {
       form_content TEXT NOT NULL DEFAULT '',
       is_mandatory INTEGER NOT NULL DEFAULT 0,
       download_count INTEGER NOT NULL DEFAULT 0,
+      google_drive_url TEXT NOT NULL DEFAULT '',
+      google_drive_file_id TEXT NOT NULL DEFAULT '',
+      google_drive_synced_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS google_drive_connections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope TEXT NOT NULL CHECK(scope IN ('personal', 'agency')),
+      owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_email TEXT NOT NULL DEFAULT '',
+      folder_name TEXT NOT NULL DEFAULT '',
+      folder_url TEXT NOT NULL DEFAULT '',
+      folder_id TEXT NOT NULL DEFAULT '',
+      oauth_client_id TEXT NOT NULL DEFAULT '',
+      auto_sync INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'Connected' CHECK(status IN ('Connected', 'Disconnected')),
+      connected_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_synced_at TEXT NOT NULL DEFAULT '',
+      UNIQUE(scope, owner_user_id)
     );
   `);
 }

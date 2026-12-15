@@ -1,10 +1,15 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createSchema } from './schema.ts';
 import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases } from './seed.ts';
 
-const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : process.env.VERCEL
+  ? path.join(os.tmpdir(), 'proppulse-data')
+  : path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'rentals.db');
 
 let dbInstance: DatabaseSync | null = null;
@@ -156,12 +161,37 @@ function migrateViewingApplicationLinks(db: DatabaseSync): void {
   }
 }
 
+function migrateFormsGoogleDrive(db: DatabaseSync): void {
+  const personalCols = db.prepare('PRAGMA table_info(agent_personal_forms)').all() as Array<{ name: string }>;
+  if (!personalCols.some((c) => c.name === 'google_drive_url')) {
+    db.exec("ALTER TABLE agent_personal_forms ADD COLUMN google_drive_url TEXT NOT NULL DEFAULT '';");
+  }
+  if (!personalCols.some((c) => c.name === 'google_drive_file_id')) {
+    db.exec("ALTER TABLE agent_personal_forms ADD COLUMN google_drive_file_id TEXT NOT NULL DEFAULT '';");
+  }
+  if (!personalCols.some((c) => c.name === 'google_drive_synced_at')) {
+    db.exec("ALTER TABLE agent_personal_forms ADD COLUMN google_drive_synced_at TEXT NOT NULL DEFAULT '';");
+  }
+
+  const agencyCols = db.prepare('PRAGMA table_info(agency_forms)').all() as Array<{ name: string }>;
+  if (!agencyCols.some((c) => c.name === 'google_drive_url')) {
+    db.exec("ALTER TABLE agency_forms ADD COLUMN google_drive_url TEXT NOT NULL DEFAULT '';");
+  }
+  if (!agencyCols.some((c) => c.name === 'google_drive_file_id')) {
+    db.exec("ALTER TABLE agency_forms ADD COLUMN google_drive_file_id TEXT NOT NULL DEFAULT '';");
+  }
+  if (!agencyCols.some((c) => c.name === 'google_drive_synced_at')) {
+    db.exec("ALTER TABLE agency_forms ADD COLUMN google_drive_synced_at TEXT NOT NULL DEFAULT '';");
+  }
+}
+
 export function initDb(): DatabaseSync {
   const db = getDb();
   createSchema(db);
   migrateAgencySchema(db);
   migrateLeadsAndViewings(db);
   migrateViewingApplicationLinks(db);
+  migrateFormsGoogleDrive(db);
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (countRow.count === 0) {
     seedDatabase(db);
@@ -183,6 +213,7 @@ export function resetDemoDb(): DatabaseSync {
   const db = getDb();
   db.exec('PRAGMA foreign_keys = OFF;');
   const tables = [
+    'google_drive_connections',
     'agency_forms',
     'agent_personal_forms',
     'prospect_doc_submissions',
