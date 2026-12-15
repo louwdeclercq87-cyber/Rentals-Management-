@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node --no-warnings server/index.ts",
     "build": "vite build",
+    "build:api": "node scripts/build-api.mjs",
     "start": "node --no-warnings server/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit"
