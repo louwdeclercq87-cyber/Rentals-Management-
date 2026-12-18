@@ -43,6 +43,7 @@ export function createSchema(db: DatabaseSync): void {
       default_auto_approve_limit REAL NOT NULL DEFAULT 2500.0,
       headquarters TEXT NOT NULL DEFAULT 'Cape Town & Johannesburg',
       principal_email TEXT NOT NULL DEFAULT 'pieter@proppulse.co.za',
+      portfolio_split_applied INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 

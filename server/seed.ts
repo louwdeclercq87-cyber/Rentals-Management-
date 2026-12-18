@@ -1252,6 +1252,18 @@ export function seedFormsDatabases(db: DatabaseSync): void {
 }
 
 export function balanceAgentPropertyAssignments(db: DatabaseSync): void {
+  // Existing databases are migrated once. Running this on every startup used to
+  // put the nine named houses back on Annelize, Thabo and Marelize, undoing a
+  // reassignment made from the agency team screen.
+  const settingsCols = db.prepare('PRAGMA table_info(agency_settings)').all() as Array<{ name: string }>;
+  if (settingsCols.length > 0 && !settingsCols.some((c) => c.name === 'portfolio_split_applied')) {
+    db.exec('ALTER TABLE agency_settings ADD COLUMN portfolio_split_applied INTEGER NOT NULL DEFAULT 0');
+  }
+  const marker = settingsCols.length === 0
+    ? undefined
+    : db.prepare('SELECT portfolio_split_applied AS applied FROM agency_settings WHERE id = 1').get() as { applied: number } | undefined;
+  if (marker && Number(marker.applied) === 1) return;
+
   const annelize = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number; name: string } | undefined;
   const thabo = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'thabo@proppulse.co.za'").get() as { id: number; name: string } | undefined;
   const marelize = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'marelize@proppulse.co.za'").get() as { id: number; name: string } | undefined;
@@ -1314,4 +1326,6 @@ export function balanceAgentPropertyAssignments(db: DatabaseSync): void {
       insertWork.run(marelize.id, marelize.name, pUmh.id, 'Property Inspection', 'Pre-Letting Coastal Readiness Audit — Umhlanga Villa', 'Inspected ocean-facing decking, pool pump, and sea-air aluminium sliders ahead of summer lease launch.', 'Listing ready at R38,500/mo with zero snags', 2.0, '2026-12-06');
     }
   }
+
+  db.prepare('UPDATE agency_settings SET portfolio_split_applied = 1 WHERE id = 1').run();
 }
