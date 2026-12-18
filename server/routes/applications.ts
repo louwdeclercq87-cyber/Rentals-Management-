@@ -9,7 +9,12 @@ applicationsRouter.get('/', requireRole('agent', 'landlord'), (req: AuthedReques
   const user = req.currentUser!;
   const db = getDb();
 
-  const whereClause = user.role === 'landlord' ? 'WHERE p.landlord_id = ?' : '';
+  const whereClause =
+    user.role === 'landlord'
+      ? 'WHERE p.landlord_id = ?'
+      : user.role === 'agent'
+      ? 'WHERE p.assigned_agent_id = ?'
+      : '';
   const sql = `
     SELECT a.*,
            un.unit_number, un.unit_type, un.market_rent, un.deposit_required,
@@ -29,7 +34,7 @@ applicationsRouter.get('/', requireRole('agent', 'landlord'), (req: AuthedReques
     ORDER BY a.created_at DESC
   `;
 
-  const rows = user.role === 'landlord' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const rows = user.role === 'landlord' || user.role === 'agent' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
   res.json({ applications: rows });
 });
 

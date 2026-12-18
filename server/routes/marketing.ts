@@ -5,7 +5,8 @@ import type { AuthedRequest } from '../middleware.ts';
 
 export const marketingRouter = Router();
 
-marketingRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
+marketingRouter.get('/', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
   const db = getDb();
 
   const accounts = db.prepare(`
@@ -13,7 +14,7 @@ marketingRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
     ORDER BY CASE status WHEN 'Connected' THEN 1 ELSE 2 END, id ASC
   `).all() as Array<Record<string, unknown>>;
 
-  const postsRaw = db.prepare(`
+  const postsSql = `
     SELECT mp.*,
            p.name AS property_name, p.suburb, p.city, p.category AS property_category,
            un.unit_number, un.unit_type, un.bedrooms, un.bathrooms, un.parking_bays,
@@ -21,10 +22,12 @@ marketingRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
     FROM marketing_posts mp
     JOIN properties p ON p.id = mp.property_id
     LEFT JOIN units un ON un.id = mp.unit_id
+    ${user.role === 'agent' ? 'WHERE p.assigned_agent_id = ?' : ''}
     ORDER BY
       CASE mp.status WHEN 'Scheduled' THEN 1 WHEN 'Draft' THEN 2 ELSE 3 END,
       mp.created_at DESC
-  `).all() as Array<Record<string, unknown>>;
+  `;
+  const postsRaw = (user.role === 'agent' ? db.prepare(postsSql).all(user.id) : db.prepare(postsSql).all()) as Array<Record<string, unknown>>;
 
   const posts: Array<Record<string, unknown>> = postsRaw.map((post) => {
     let platforms: string[] = [];

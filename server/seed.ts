@@ -587,6 +587,7 @@ export function seedDatabase(db: DatabaseSync): void {
   seedMarketingData(db);
   seedAgentWorkLogs(db);
   seedFormsDatabases(db);
+  balanceAgentPropertyAssignments(db);
 }
 
 export function seedAgencyPortal(db: DatabaseSync): void {
@@ -1246,6 +1247,71 @@ export function seedFormsDatabases(db: DatabaseSync): void {
         '2x front security tags, 1x basement gate remote, 2x unit keys handed over. Prepaid electricity meter confirmed working at 420 kWh.',
         'keys,handover,private-note'
       );
+    }
+  }
+}
+
+export function balanceAgentPropertyAssignments(db: DatabaseSync): void {
+  const annelize = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'annelize@proppulse.co.za'").get() as { id: number; name: string } | undefined;
+  const thabo = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'thabo@proppulse.co.za'").get() as { id: number; name: string } | undefined;
+  const marelize = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = 'marelize@proppulse.co.za'").get() as { id: number; name: string } | undefined;
+  if (!annelize || !thabo || !marelize) return;
+
+  // Give each agent 3 distinct residential properties with a mix of occupied & vacant units:
+  // Annelize (Cape Town): Bayview Terraces, Foundry Residential Lofts, Claremont Heritage House
+  db.prepare(`
+    UPDATE properties SET assigned_agent_id = ?
+    WHERE name IN ('Bayview Terraces', 'Foundry Residential Lofts', 'Claremont Heritage House')
+  `).run(annelize.id);
+
+  // Thabo (Johannesburg & Pretoria): Jacaranda Corner, Waterkloof Ridge Family Home, Dainfern Valley Residence
+  db.prepare(`
+    UPDATE properties SET assigned_agent_id = ?
+    WHERE name IN ('Jacaranda Corner', 'Waterkloof Ridge Family Home', 'Dainfern Valley Residence')
+  `).run(thabo.id);
+
+  // Marelize (Coastal & Luxury Estates): Oakwood Estate, Constantia Oaks Homestead, Umhlanga Coastal Villa
+  db.prepare(`
+    UPDATE properties SET assigned_agent_id = ?
+    WHERE name IN ('Oakwood Estate', 'Constantia Oaks Homestead', 'Umhlanga Coastal Villa')
+  `).run(marelize.id);
+
+  // Sync viewing agent_name to match the property's assigned agent
+  db.prepare(`
+    UPDATE property_viewings
+    SET agent_name = COALESCE((SELECT u.name FROM properties p JOIN users u ON u.id = p.assigned_agent_id WHERE p.id = property_viewings.property_id), agent_name)
+  `).run();
+
+  // Seed work showcase entries for Thabo and Marelize if they don't have any yet
+  const thaboWork = db.prepare('SELECT COUNT(*) AS c FROM agent_work_logs WHERE agent_id = ?').get(thabo.id) as { c: number };
+  if (thaboWork.c === 0) {
+    const pDain = db.prepare("SELECT id FROM properties WHERE name = 'Dainfern Valley Residence' LIMIT 1").get() as { id: number } | undefined;
+    const pWat = db.prepare("SELECT id FROM properties WHERE name = 'Waterkloof Ridge Family Home' LIMIT 1").get() as { id: number } | undefined;
+    const insertWork = db.prepare(`
+      INSERT INTO agent_work_logs (agent_id, agent_name, property_id, unit_id, work_type, title, description, outcome, hours_spent, work_date, visible_to_landlord, featured)
+      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 1, 1)
+    `);
+    if (pDain) {
+      insertWork.run(thabo.id, thabo.name, pDain.id, 'Lease Renewal', 'Dainfern Valley Annual HOA & Lease Review', 'Completed annual rental market benchmark and HOA compliance check with Molefe family.', 'Confirmed on-time R37,900/mo collection & renewal pipeline', 2.5, '2026-12-04');
+    }
+    if (pWat) {
+      insertWork.run(thabo.id, thabo.name, pWat.id, 'Marketing Campaign', 'Waterkloof Ridge Executive Home Launch', 'Photographed 4-bed boomed residence and launched Property24 & LinkedIn campaign for relocating embassy families.', '6 qualified inquiries booked in first 48 hours', 3.0, '2026-12-06');
+    }
+  }
+
+  const marelizeWork = db.prepare('SELECT COUNT(*) AS c FROM agent_work_logs WHERE agent_id = ?').get(marelize.id) as { c: number };
+  if (marelizeWork.c === 0) {
+    const pConst = db.prepare("SELECT id FROM properties WHERE name = 'Constantia Oaks Homestead' LIMIT 1").get() as { id: number } | undefined;
+    const pUmh = db.prepare("SELECT id FROM properties WHERE name = 'Umhlanga Coastal Villa' LIMIT 1").get() as { id: number } | undefined;
+    const insertWork = db.prepare(`
+      INSERT INTO agent_work_logs (agent_id, agent_name, property_id, unit_id, work_type, title, description, outcome, hours_spent, work_date, visible_to_landlord, featured)
+      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 1, 1)
+    `);
+    if (pConst) {
+      insertWork.run(marelize.id, marelize.name, pConst.id, 'Property Viewing', 'Private Luxury Walkthroughs — Constantia Oaks', 'Hosted 3 pre-vetted corporate relocation viewings for 4-bed Constantia homestead with solar & borehole tour.', '2 hot corporate leads preparing FICA packs', 3.5, '2026-12-05');
+    }
+    if (pUmh) {
+      insertWork.run(marelize.id, marelize.name, pUmh.id, 'Property Inspection', 'Pre-Letting Coastal Readiness Audit — Umhlanga Villa', 'Inspected ocean-facing decking, pool pump, and sea-air aluminium sliders ahead of summer lease launch.', 'Listing ready at R38,500/mo with zero snags', 2.0, '2026-12-06');
     }
   }
 }

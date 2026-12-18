@@ -10,13 +10,21 @@ propertiesRouter.get('/', (req: AuthedRequest, res) => {
   const db = getDb();
 
   let properties: Array<Record<string, unknown>> = [];
-  if (user.role === 'agent') {
+  if (user.role === 'agency') {
     properties = db.prepare(`
       SELECT p.*, u.name AS landlord_name, u.entity_name AS landlord_entity, u.email AS landlord_email, u.phone AS landlord_phone
       FROM properties p
       JOIN users u ON u.id = p.landlord_id
       ORDER BY p.name ASC
     `).all();
+  } else if (user.role === 'agent') {
+    properties = db.prepare(`
+      SELECT p.*, u.name AS landlord_name, u.entity_name AS landlord_entity, u.email AS landlord_email, u.phone AS landlord_phone
+      FROM properties p
+      JOIN users u ON u.id = p.landlord_id
+      WHERE p.assigned_agent_id = ?
+      ORDER BY p.name ASC
+    `).all(user.id);
   } else if (user.role === 'landlord') {
     properties = db.prepare(`
       SELECT p.*, u.name AS landlord_name, u.entity_name AS landlord_entity, u.email AS landlord_email, u.phone AS landlord_phone
@@ -77,14 +85,16 @@ propertiesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
   }
 
   const db = getDb();
+  const assignedAgentId = req.currentUser!.role === 'agent' ? req.currentUser!.id : (req.body.assigned_agent_id ? Number(req.body.assigned_agent_id) : null);
   const result = db.prepare(`
     INSERT INTO properties (
-      landlord_id, name, category, street_address, suburb, city, province,
+      landlord_id, assigned_agent_id, name, category, street_address, suburb, city, province,
       postal_code, municipal_account_ref, body_corporate_name, monthly_levy_estimate,
       commission_pct, access_notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     Number(landlord_id),
+    assignedAgentId,
     String(name),
     String(category || 'Residential'),
     String(street_address),

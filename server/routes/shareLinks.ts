@@ -26,10 +26,11 @@ function parseDocsJson(raw: unknown): string[] {
   return [...DEFAULT_REQUIRED_DOCS];
 }
 
-// Agent/Agency: list all generated property share links
-shareLinksRouter.get('/', attachUser, requireRole('agent'), (_req: AuthedRequest, res) => {
+// Agent/Agency: list all generated property share links (agent sees only their assigned properties)
+shareLinksRouter.get('/', attachUser, requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
   const db = getDb();
-  const rows = db.prepare(`
+  const sql = `
     SELECT sl.*,
            p.name AS property_name,
            p.suburb,
@@ -41,8 +42,10 @@ shareLinksRouter.get('/', attachUser, requireRole('agent'), (_req: AuthedRequest
     FROM property_share_links sl
     JOIN properties p ON p.id = sl.property_id
     LEFT JOIN units un ON un.id = sl.unit_id
+    ${user.role === 'agent' ? 'WHERE p.assigned_agent_id = ? OR sl.created_by_agent_id = ?' : ''}
     ORDER BY sl.created_at DESC, sl.id DESC
-  `).all() as Array<Record<string, unknown>>;
+  `;
+  const rows = (user.role === 'agent' ? db.prepare(sql).all(user.id, user.id) : db.prepare(sql).all()) as Array<Record<string, unknown>>;
 
   const links: Array<Record<string, unknown>> = rows.map((r) => ({
     ...r,

@@ -9,64 +9,88 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
   const db = getDb();
 
   if (user.role === 'agent') {
-    const totalProperties = Number((db.prepare('SELECT COUNT(*) AS c FROM properties').get() as { c: number }).c);
+    const assignedProps = db.prepare('SELECT id, name, suburb, city FROM properties WHERE assigned_agent_id = ? ORDER BY name ASC').all(user.id) as Array<{ id: number; name: string; suburb: string; city: string }>;
+    const totalProperties = assignedProps.length;
     const unitStats = db.prepare(`
       SELECT
         COUNT(*) AS total,
-        SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) AS occupied,
-        SUM(CASE WHEN status = 'Vacant' THEN 1 ELSE 0 END) AS vacant,
-        SUM(CASE WHEN status = 'Under Application' THEN 1 ELSE 0 END) AS under_application,
-        SUM(CASE WHEN status = 'Maintenance' THEN 1 ELSE 0 END) AS maintenance
-      FROM units
-    `).get() as Record<string, number>;
+        SUM(CASE WHEN un.status = 'Occupied' THEN 1 ELSE 0 END) AS occupied,
+        SUM(CASE WHEN un.status = 'Vacant' THEN 1 ELSE 0 END) AS vacant,
+        SUM(CASE WHEN un.status = 'Under Application' THEN 1 ELSE 0 END) AS under_application,
+        SUM(CASE WHEN un.status = 'Maintenance' THEN 1 ELSE 0 END) AS maintenance
+      FROM units un
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ?
+    `).get(user.id) as Record<string, number>;
 
     const currentPeriod = '2026-12';
     const mtdRow = db.prepare(`
       SELECT
-        COALESCE(SUM(total_amount), 0) AS billed,
-        COALESCE(SUM(amount_paid), 0) AS collected
-      FROM invoices WHERE billing_period = ?
-    `).get(currentPeriod) as { billed: number; collected: number };
+        COALESCE(SUM(i.total_amount), 0) AS billed,
+        COALESCE(SUM(i.amount_paid), 0) AS collected
+      FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ? AND i.billing_period = ?
+    `).get(user.id, currentPeriod) as { billed: number; collected: number };
 
     const arrearsRow = db.prepare(`
       SELECT
-        COALESCE(SUM(total_amount - amount_paid), 0) AS total_arrears,
+        COALESCE(SUM(i.total_amount - i.amount_paid), 0) AS total_arrears,
         COUNT(*) AS overdue_accounts
-      FROM invoices WHERE status IN ('Overdue', 'Partially Paid') AND (total_amount - amount_paid) > 0
-    `).get() as { total_arrears: number; overdue_accounts: number };
+      FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ? AND i.status IN ('Overdue', 'Partially Paid') AND (i.total_amount - i.amount_paid) > 0
+    `).get(user.id) as { total_arrears: number; overdue_accounts: number };
 
     const trustRow = db.prepare(`
       SELECT
-        COALESCE(SUM(deposit_principal), 0) AS principal,
-        COALESCE(SUM(deposit_interest_accrued), 0) AS interest
-      FROM leases WHERE status != 'Ended'
-    `).get() as { principal: number; interest: number };
+        COALESCE(SUM(l.deposit_principal), 0) AS principal,
+        COALESCE(SUM(l.deposit_interest_accrued), 0) AS interest
+      FROM leases l
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
+    `).get(user.id) as { principal: number; interest: number };
 
     const commRow = db.prepare(`
-      SELECT COALESCE(SUM(management_fee_excl_vat + vat_on_fee), 0) AS comm
-      FROM landlord_statements WHERE billing_period = ?
-    `).get(currentPeriod) as { comm: number };
+      SELECT COALESCE(SUM(i.amount_paid * (p.commission_pct / 100.0) * 1.15), 0) AS comm
+      FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ? AND i.billing_period = ?
+    `).get(user.id, currentPeriod) as { comm: number };
 
     const monthlySeries = db.prepare(`
       SELECT
         i.billing_period AS period,
         ROUND(SUM(i.total_amount), 2) AS billed,
         ROUND(SUM(i.amount_paid), 2) AS collected,
-        COALESCE((SELECT ROUND(SUM(ls.net_payout), 2) FROM landlord_statements ls WHERE ls.billing_period = i.billing_period), 0) AS disbursed
+        ROUND(SUM(i.amount_paid * (1.0 - (p.commission_pct / 100.0) * 1.15)), 2) AS disbursed
       FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ?
       GROUP BY i.billing_period
       ORDER BY i.billing_period ASC
       LIMIT 6
-    `).all();
+    `).all(user.id);
 
     const portfolioMix = db.prepare(`
-      SELECT unit_type, COUNT(*) AS count, SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) AS occupied
-      FROM units
-      GROUP BY unit_type
+      SELECT un.unit_type, COUNT(*) AS count, SUM(CASE WHEN un.status = 'Occupied' THEN 1 ELSE 0 END) AS occupied
+      FROM units un
+      JOIN properties p ON p.id = un.property_id
+      WHERE p.assigned_agent_id = ?
+      GROUP BY un.unit_type
       ORDER BY count DESC
-    `).all();
+    `).all(user.id);
 
-    // Urgent action queue
+    // Urgent action queue (strictly for this agent's assigned properties)
     const urgentActions: Array<{
       id: string;
       severity: 'critical' | 'warning' | 'info';
@@ -83,10 +107,10 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
       JOIN leases l ON l.id = i.lease_id
       JOIN units un ON un.id = l.unit_id
       JOIN properties p ON p.id = un.property_id
-      WHERE i.status = 'Overdue' AND (i.total_amount - i.amount_paid) > 0
+      WHERE p.assigned_agent_id = ? AND i.status = 'Overdue' AND (i.total_amount - i.amount_paid) > 0
       ORDER BY i.due_date ASC
       LIMIT 4
-    `).all() as Array<Record<string, unknown>>;
+    `).all(user.id) as Array<Record<string, unknown>>;
 
     for (const inv of overdueInvoices) {
       urgentActions.push({
@@ -105,9 +129,9 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
       JOIN users u ON u.id = l.tenant_id
       JOIN units un ON un.id = l.unit_id
       JOIN properties p ON p.id = un.property_id
-      WHERE l.status IN ('Expiring Soon', 'Renewal Offered')
+      WHERE p.assigned_agent_id = ? AND l.status IN ('Expiring Soon', 'Renewal Offered')
       ORDER BY l.end_date ASC
-    `).all() as Array<Record<string, unknown>>;
+    `).all(user.id) as Array<Record<string, unknown>>;
 
     for (const ls of expiringLeases) {
       urgentActions.push({
@@ -125,9 +149,9 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
       FROM maintenance_tickets mt
       JOIN units un ON un.id = mt.unit_id
       JOIN properties p ON p.id = un.property_id
-      WHERE mt.status IN ('Reported', 'Pending Landlord Approval')
+      WHERE p.assigned_agent_id = ? AND mt.status IN ('Reported', 'Pending Landlord Approval')
       ORDER BY mt.created_at DESC
-    `).all() as Array<Record<string, unknown>>;
+    `).all(user.id) as Array<Record<string, unknown>>;
 
     for (const tk of pendingTickets) {
       urgentActions.push({
@@ -145,8 +169,8 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
       FROM applications a
       JOIN units un ON un.id = a.unit_id
       JOIN properties p ON p.id = un.property_id
-      WHERE a.stage IN ('FICA & Credit Vetting', 'Landlord Review', 'Approved')
-    `).all() as Array<Record<string, unknown>>;
+      WHERE p.assigned_agent_id = ? AND a.stage IN ('FICA & Credit Vetting', 'Landlord Review', 'Approved')
+    `).all(user.id) as Array<Record<string, unknown>>;
 
     for (const ap of activeApps) {
       urgentActions.push({
@@ -161,6 +185,12 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
 
     res.json({
       role: 'agent',
+      agentPortfolio: {
+        agentName: user.name,
+        branch: user.branch || 'Cape Town',
+        entityName: user.entity_name || 'PropPulse SA',
+        properties: assignedProps,
+      },
       kpis: {
         totalProperties,
         totalUnits: unitStats.total || 0,
@@ -174,7 +204,7 @@ dashboardRouter.get('/', (req: AuthedRequest, res) => {
         overdueAccounts: arrearsRow.overdue_accounts,
         trustDepositsPrincipal: trustRow.principal,
         trustDepositsInterest: trustRow.interest,
-        commissionMtd: commRow.comm,
+        commissionMtd: Math.round(commRow.comm * 100) / 100,
       },
       monthlySeries,
       portfolioMix,

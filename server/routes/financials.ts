@@ -11,7 +11,10 @@ financialsRouter.get('/invoices', (req: AuthedRequest, res) => {
 
   let where = '';
   const params: Array<number> = [];
-  if (user.role === 'tenant') {
+  if (user.role === 'agent') {
+    where = 'WHERE p.assigned_agent_id = ?';
+    params.push(user.id);
+  } else if (user.role === 'tenant') {
     where = 'WHERE i.tenant_id = ?';
     params.push(user.id);
   } else if (user.role === 'landlord') {
@@ -36,6 +39,16 @@ financialsRouter.get('/invoices', (req: AuthedRequest, res) => {
   const invoices = params.length ? db.prepare(sql).all(...params) : db.prepare(sql).all();
   const payments = user.role === 'tenant'
     ? db.prepare('SELECT * FROM payments WHERE tenant_id = ? ORDER BY payment_date DESC, id DESC').all(user.id)
+    : user.role === 'agent'
+    ? db.prepare(`
+        SELECT pay.* FROM payments pay
+        JOIN invoices i ON i.id = pay.invoice_id
+        JOIN leases l ON l.id = i.lease_id
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.assigned_agent_id = ?
+        ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100
+      `).all(user.id)
     : db.prepare('SELECT * FROM payments ORDER BY payment_date DESC, id DESC LIMIT 100').all();
 
   res.json({ invoices, payments });
@@ -101,7 +114,14 @@ financialsRouter.post('/rent-run', requireRole('agent'), (req: AuthedRequest, re
   const refuseDef = Number(default_refuse ?? 350);
 
   const db = getDb();
-  const activeLeases = db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all() as Array<Record<string, unknown>>;
+  const activeLeases = req.currentUser!.role === 'agent'
+    ? (db.prepare(`
+        SELECT l.* FROM leases l
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
+      `).all(req.currentUser!.id) as Array<Record<string, unknown>>)
+    : (db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all() as Array<Record<string, unknown>>);
 
   let createdCount = 0;
   const checkStmt = db.prepare('SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?');
@@ -243,7 +263,11 @@ financialsRouter.get('/statements', requireRole('agent', 'landlord'), (req: Auth
   const user = req.currentUser!;
   const db = getDb();
 
-  const where = user.role === 'landlord' ? 'WHERE ls.landlord_id = ?' : '';
+  const where = user.role === 'landlord'
+    ? 'WHERE ls.landlord_id = ?'
+    : user.role === 'agent'
+    ? 'WHERE ls.landlord_id IN (SELECT DISTINCT landlord_id FROM properties WHERE assigned_agent_id = ?)'
+    : '';
   const sql = `
     SELECT ls.*, u.name AS landlord_name, u.entity_name, u.bank_name, u.bank_account_masked, u.commission_pct
     FROM landlord_statements ls
@@ -251,7 +275,7 @@ financialsRouter.get('/statements', requireRole('agent', 'landlord'), (req: Auth
     ${where}
     ORDER BY ls.billing_period DESC, ls.id DESC
   `;
-  const statements = user.role === 'landlord' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const statements = user.role === 'landlord' || user.role === 'agent' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
   res.json({ statements });
 });
 

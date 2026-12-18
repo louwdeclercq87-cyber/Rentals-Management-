@@ -169,7 +169,7 @@ export function App() {
   }
 
   return (
-    <Layout activeView={activeView} onNavigate={setActiveView}>
+    <Layout key={user.id} activeView={activeView} onNavigate={setActiveView}>
       {renderContent()}
     </Layout>
   );

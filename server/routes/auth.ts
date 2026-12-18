@@ -9,7 +9,11 @@ authRouter.get('/personas', (_req, res) => {
   const db = getDb();
   const users = db.prepare(`
     SELECT u.id, u.role, u.name, u.email, u.avatar_initials, u.entity_name, u.phone,
-      (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id) AS property_count,
+      CASE
+        WHEN u.role = 'agency' THEN (SELECT COUNT(*) FROM properties)
+        WHEN u.role = 'agent' THEN (SELECT COUNT(*) FROM properties p WHERE p.assigned_agent_id = u.id)
+        ELSE (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id)
+      END AS property_count,
       (SELECT p.name || ' — ' || un.unit_number
        FROM leases l
        JOIN units un ON un.id = l.unit_id
@@ -60,7 +64,7 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
   let activeLeads = 0;
   let upcomingViewings = 0;
 
-  if (user.role === 'agent' || user.role === 'agency') {
+  if (user.role === 'agency') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0').get() as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get() as { c: number }).c);
     unpaidInvoices = Number((db.prepare("SELECT COUNT(*) AS c FROM invoices WHERE status IN ('Unpaid', 'Overdue', 'Partially Paid')").get() as { c: number }).c);
@@ -68,6 +72,56 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
     pendingApplications = Number((db.prepare("SELECT COUNT(*) AS c FROM applications WHERE stage NOT IN ('Onboarded', 'Declined')").get() as { c: number }).c);
     activeLeads = Number((db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status NOT IN ('Converted', 'Cold / Lost')").get() as { c: number }).c);
     upcomingViewings = Number((db.prepare("SELECT COUNT(*) AS c FROM property_viewings WHERE status = 'Scheduled'").get() as { c: number }).c);
+  } else if (user.role === 'agent') {
+    unreadMessages = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM messages m
+      LEFT JOIN properties p ON p.id = m.property_id
+      WHERE m.is_read_by_agent = 0 AND (p.assigned_agent_id = ? OR m.sender_user_id = ?)
+    `).get(user.id, user.id) as { c: number }).c);
+    pendingMaintenanceApprovals = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM maintenance_tickets mt
+      JOIN units u ON u.id = mt.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.assigned_agent_id = ? AND mt.status IN ('Reported', 'Pending Landlord Approval')
+    `).get(user.id) as { c: number }).c);
+    unpaidInvoices = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units u ON u.id = l.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.assigned_agent_id = ? AND i.status IN ('Unpaid', 'Overdue', 'Partially Paid')
+    `).get(user.id) as { c: number }).c);
+    unsignedInspections = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM inspections i
+      JOIN units u ON u.id = i.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.assigned_agent_id = ? AND i.status IN ('Scheduled', 'Awaiting Tenant Sign-Off')
+    `).get(user.id) as { c: number }).c);
+    pendingApplications = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM applications a
+      JOIN units u ON u.id = a.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.assigned_agent_id = ? AND a.stage NOT IN ('Onboarded', 'Declined')
+    `).get(user.id) as { c: number }).c);
+    activeLeads = Number((db.prepare(`
+      SELECT COUNT(DISTINCT ld.id) AS c FROM leads ld
+      LEFT JOIN units pu ON pu.id = ld.preferred_unit_id
+      LEFT JOIN properties pp ON pp.id = pu.property_id
+      WHERE ld.status NOT IN ('Converted', 'Cold / Lost')
+        AND (
+          pp.assigned_agent_id = ?
+          OR EXISTS (
+            SELECT 1 FROM property_viewings pv
+            JOIN properties vp ON vp.id = pv.property_id
+            WHERE pv.lead_id = ld.id AND vp.assigned_agent_id = ?
+          )
+        )
+    `).get(user.id, user.id) as { c: number }).c);
+    upcomingViewings = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM property_viewings pv
+      JOIN properties p ON p.id = pv.property_id
+      WHERE p.assigned_agent_id = ? AND pv.status = 'Scheduled'
+    `).get(user.id) as { c: number }).c);
   } else if (user.role === 'landlord') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0').get(user.id) as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare(`

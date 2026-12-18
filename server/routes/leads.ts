@@ -5,10 +5,11 @@ import type { AuthedRequest } from '../middleware.ts';
 
 export const leadsRouter = Router();
 
-leadsRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
+leadsRouter.get('/', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
   const db = getDb();
 
-  const leads = db.prepare(`
+  const leadsSql = `
     SELECT ld.*,
            un.unit_number AS preferred_unit_number,
            un.market_rent AS preferred_unit_rent,
@@ -21,6 +22,15 @@ leadsRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
     FROM leads ld
     LEFT JOIN units un ON un.id = ld.preferred_unit_id
     LEFT JOIN properties p ON p.id = un.property_id
+    ${user.role === 'agent' ? `
+    WHERE (
+      p.assigned_agent_id = ?
+      OR EXISTS (
+        SELECT 1 FROM property_viewings pv2
+        JOIN properties p2 ON p2.id = pv2.property_id
+        WHERE pv2.lead_id = ld.id AND p2.assigned_agent_id = ?
+      )
+    )` : ''}
     ORDER BY
       CASE ld.temperature WHEN 'Hot' THEN 1 WHEN 'Warm' THEN 2 ELSE 3 END,
       CASE ld.status
@@ -33,9 +43,10 @@ leadsRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
         ELSE 7
       END,
       ld.created_at DESC
-  `).all() as Array<Record<string, unknown>>;
+  `;
+  const leads = (user.role === 'agent' ? db.prepare(leadsSql).all(user.id, user.id) : db.prepare(leadsSql).all()) as Array<Record<string, unknown>>;
 
-  const viewings = db.prepare(`
+  const viewingsSql = `
     SELECT pv.*,
            COALESCE(ld.full_name, pv.prospect_name) AS lead_name,
            COALESCE(ld.phone, pv.prospect_phone) AS lead_phone,
@@ -59,8 +70,10 @@ leadsRouter.get('/', requireRole('agent'), (_req: AuthedRequest, res) => {
     JOIN properties p ON p.id = pv.property_id
     LEFT JOIN units un ON un.id = pv.unit_id
     LEFT JOIN applications app ON app.id = pv.application_id
+    ${user.role === 'agent' ? 'WHERE p.assigned_agent_id = ?' : ''}
     ORDER BY pv.viewing_date DESC, pv.id DESC
-  `).all() as Array<Record<string, unknown>>;
+  `;
+  const viewings = (user.role === 'agent' ? db.prepare(viewingsSql).all(user.id) : db.prepare(viewingsSql).all()) as Array<Record<string, unknown>>;
 
   // Attach shown properties list onto each lead for quick rendering
   const shownMap = new Map<number, Array<{ id: number; label: string; viewing_date: string; status: string; interest_level: string; application_id: number | null; application_stage: string | null }>>();

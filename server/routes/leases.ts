@@ -11,7 +11,10 @@ leasesRouter.get('/', (req: AuthedRequest, res) => {
 
   let where = '';
   const params: Array<number> = [];
-  if (user.role === 'landlord') {
+  if (user.role === 'agent') {
+    where = 'WHERE p.assigned_agent_id = ?';
+    params.push(user.id);
+  } else if (user.role === 'landlord') {
     where = 'WHERE l.landlord_id = ?';
     params.push(user.id);
   } else if (user.role === 'tenant') {

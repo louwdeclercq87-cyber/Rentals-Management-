@@ -6,6 +6,12 @@ import { apiFetch, formatZAR, formatPeriod } from '../../api.ts';
 import { StatCard } from '../../components/ui.tsx';
 
 interface AgentDashboardData {
+  agentPortfolio?: {
+    agentName: string;
+    branch: string;
+    entityName: string;
+    properties: Array<{ id: number; name: string; suburb: string; city: string }>;
+  };
   kpis: {
     totalProperties: number;
     totalUnits: number;
@@ -47,17 +53,39 @@ export function AgentDashboard({ onNavigate }: { onNavigate: (view: string) => v
     return <div className="p-8 text-sm text-slate-500">Loading agency portfolio telemetry...</div>;
   }
 
-  const { kpis, monthlySeries, portfolioMix, urgentActions } = data;
+  const { agentPortfolio, kpis, monthlySeries, portfolioMix, urgentActions } = data;
   const maxChartVal = Math.max(...monthlySeries.map((m) => Math.max(m.billed, m.collected, m.disbursed)), 1);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">Agency Command Center</h2>
-          <p className="text-sm text-slate-500">
-            Real-time portfolio occupancy, rent roll collections, trust balances, and statutory SA compliance alerts.
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              {agentPortfolio ? `${agentPortfolio.agentName}’s Command Center` : 'Agent Command Center'}
+            </h2>
+            {agentPortfolio && (
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                {agentPortfolio.branch} • {agentPortfolio.properties.length} Assigned Properties
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Real-time occupancy, rent roll collections, trust balances, and urgent actions for your managed residential portfolio.
           </p>
+          {agentPortfolio && agentPortfolio.properties.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              {agentPortfolio.properties.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => onNavigate('properties')}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-[11px] font-bold text-slate-700 transition-colors"
+                >
+                  {p.name} <span className="font-normal text-slate-400">({p.suburb})</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
