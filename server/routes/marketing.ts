@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessMarketingPost, denyUnlessProperty } from '../access.ts';
 
 export const marketingRouter = Router();
 
@@ -116,6 +117,8 @@ marketingRouter.post('/posts', requireRole('agent'), (req: AuthedRequest, res) =
     resolvedPropertyId = u.property_id;
   }
 
+  if (!denyUnlessProperty(req.currentUser!, resolvedPropertyId, res)) return;
+
   const resolvedStatus = status === 'Published' || status === 'Scheduled' ? String(status) : 'Draft';
   const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const publishedAt = resolvedStatus === 'Published' ? nowStr : '';
@@ -160,6 +163,7 @@ marketingRouter.put('/posts/:id', requireRole('agent'), (req: AuthedRequest, res
     res.status(404).json({ error: 'Marketing post not found' });
     return;
   }
+  if (!denyUnlessMarketingPost(req.currentUser!, id, res)) return;
 
   const nextStatus = status ? String(status) : String(existing.status);
   const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -205,6 +209,7 @@ marketingRouter.put('/posts/:id', requireRole('agent'), (req: AuthedRequest, res
 
 marketingRouter.delete('/posts/:id', requireRole('agent'), (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessMarketingPost(req.currentUser!, id, res)) return;
   const db = getDb();
   db.prepare('DELETE FROM marketing_posts WHERE id = ?').run(id);
   res.json({ ok: true });
@@ -217,6 +222,7 @@ marketingRouter.post('/posts/:id/log-inquiry', requireRole('agent'), (req: Authe
     res.status(400).json({ error: 'Prospect full name is required' });
     return;
   }
+  if (!denyUnlessMarketingPost(req.currentUser!, postId, res)) return;
 
   const db = getDb();
   const post = db.prepare(`

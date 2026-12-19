@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessApplication, denyUnlessUnit } from '../access.ts';
 
 export const applicationsRouter = Router();
 
@@ -50,6 +51,7 @@ applicationsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => 
     res.status(400).json({ error: 'Unit, applicant name, and email are required' });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser!, Number(unit_id), res)) return;
 
   const db = getDb();
   let resolvedViewingId = viewing_id ? Number(viewing_id) : null;
@@ -153,6 +155,7 @@ applicationsRouter.post('/:id/schedule-viewing', requireRole('agent'), (req: Aut
     res.status(404).json({ error: 'Application not found' });
     return;
   }
+  if (!denyUnlessApplication(req.currentUser!, appId, res)) return;
 
   const pvRes = db.prepare(`
     INSERT INTO property_viewings (
@@ -196,6 +199,8 @@ applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedReq
   } = req.body as Record<string, unknown>;
 
   const db = getDb();
+
+  if (user.role === 'agent' && !denyUnlessApplication(user, id, res)) return;
 
   if (user.role === 'landlord') {
     const rec = String(landlord_recommendation || 'Approved by Landlord');
@@ -248,6 +253,7 @@ applicationsRouter.post('/:id/onboard', requireRole('agent'), (req: AuthedReques
     res.status(404).json({ error: 'Application not found' });
     return;
   }
+  if (!denyUnlessApplication(req.currentUser!, appId, res)) return;
 
   const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(String(appRow.applicant_email)) as { id: number } | undefined;
   let tenantId: number;

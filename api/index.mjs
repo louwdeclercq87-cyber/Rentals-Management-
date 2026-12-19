@@ -3231,6 +3231,193 @@ dashboardRouter.get("/", (req, res) => {
 
 // server/routes/properties.ts
 import { Router as Router3 } from "express";
+
+// server/access.ts
+var DENIED = "This record belongs to another agent's assigned properties";
+function assignedAgentId(propertyId) {
+  const row = getDb().prepare("SELECT assigned_agent_id FROM properties WHERE id = ?").get(propertyId);
+  if (!row) return void 0;
+  return row.assigned_agent_id;
+}
+function agentOwnsProperty(user, propertyId) {
+  if (user.role !== "agent") return true;
+  return Number(assignedAgentId(propertyId)) === user.id;
+}
+function denyUnlessProperty(user, propertyId, res) {
+  if (agentOwnsProperty(user, propertyId)) return true;
+  res.status(403).json({ error: DENIED });
+  return false;
+}
+function propertyIdForUnit(unitId) {
+  const row = getDb().prepare("SELECT property_id FROM units WHERE id = ?").get(unitId);
+  return row ? Number(row.property_id) : null;
+}
+function denyUnlessUnit(user, unitId, res) {
+  const propertyId = propertyIdForUnit(unitId);
+  if (propertyId == null) {
+    res.status(404).json({ error: "Unit not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, propertyId, res);
+}
+function denyUnlessLease(user, leaseId, res) {
+  const row = getDb().prepare(`
+    SELECT un.property_id
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    WHERE l.id = ?
+  `).get(leaseId);
+  if (!row) {
+    res.status(404).json({ error: "Lease not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessInvoice(user, invoiceId, res) {
+  const row = getDb().prepare(`
+    SELECT un.property_id
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    WHERE i.id = ?
+  `).get(invoiceId);
+  if (!row) {
+    res.status(404).json({ error: "Invoice not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessApplication(user, applicationId, res) {
+  const row = getDb().prepare(`
+    SELECT un.property_id
+    FROM applications a
+    JOIN units un ON un.id = a.unit_id
+    WHERE a.id = ?
+  `).get(applicationId);
+  if (!row) {
+    res.status(404).json({ error: "Application not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessTicket(user, ticketId, res) {
+  const row = getDb().prepare(`
+    SELECT un.property_id
+    FROM maintenance_tickets mt
+    JOIN units un ON un.id = mt.unit_id
+    WHERE mt.id = ?
+  `).get(ticketId);
+  if (!row) {
+    res.status(404).json({ error: "Ticket not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessInspection(user, inspectionId, res) {
+  const row = getDb().prepare(`
+    SELECT un.property_id
+    FROM inspections i
+    JOIN units un ON un.id = i.unit_id
+    WHERE i.id = ?
+  `).get(inspectionId);
+  if (!row) {
+    res.status(404).json({ error: "Inspection not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessViewing(user, viewingId, res) {
+  const row = getDb().prepare("SELECT property_id FROM property_viewings WHERE id = ?").get(viewingId);
+  if (!row) {
+    res.status(404).json({ error: "Viewing record not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function agentCanAccessLead(user, leadId) {
+  if (user.role !== "agent") return true;
+  const row = getDb().prepare(`
+    SELECT ld.id
+    FROM leads ld
+    LEFT JOIN units un ON un.id = ld.preferred_unit_id
+    LEFT JOIN properties p ON p.id = un.property_id
+    WHERE ld.id = ?
+      AND (
+        p.assigned_agent_id = ?
+        OR EXISTS (
+          SELECT 1 FROM property_viewings pv
+          JOIN properties vp ON vp.id = pv.property_id
+          WHERE pv.lead_id = ld.id AND vp.assigned_agent_id = ?
+        )
+        OR (
+          ld.preferred_unit_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM property_viewings pv0 WHERE pv0.lead_id = ld.id)
+        )
+      )
+  `).get(leadId, user.id, user.id);
+  return Boolean(row);
+}
+function denyUnlessLead(user, leadId, res) {
+  const exists = getDb().prepare("SELECT id FROM leads WHERE id = ?").get(leadId);
+  if (!exists) {
+    res.status(404).json({ error: "Lead not found" });
+    return false;
+  }
+  if (agentCanAccessLead(user, leadId)) return true;
+  res.status(403).json({ error: DENIED });
+  return false;
+}
+function denyUnlessCompliance(user, certificateId, res) {
+  const row = getDb().prepare("SELECT property_id FROM compliance_certificates WHERE id = ?").get(certificateId);
+  if (!row) {
+    res.status(404).json({ error: "Certificate not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessMarketingPost(user, postId, res) {
+  const row = getDb().prepare("SELECT property_id FROM marketing_posts WHERE id = ?").get(postId);
+  if (!row) {
+    res.status(404).json({ error: "Marketing post not found" });
+    return false;
+  }
+  return denyUnlessProperty(user, Number(row.property_id), res);
+}
+function denyUnlessWorkLog(user, workId, res) {
+  if (user.role !== "agent") return true;
+  const row = getDb().prepare("SELECT agent_id, property_id FROM agent_work_logs WHERE id = ?").get(workId);
+  if (!row) {
+    res.status(404).json({ error: "Work log not found" });
+    return false;
+  }
+  if (Number(row.agent_id) === user.id) return true;
+  if (row.property_id != null && agentOwnsProperty(user, Number(row.property_id))) return true;
+  res.status(403).json({ error: DENIED });
+  return false;
+}
+function denyUnlessExclusiveLandlord(user, landlordId, res) {
+  if (user.role !== "agent") return true;
+  const row = getDb().prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN assigned_agent_id = ? THEN 1 ELSE 0 END) AS mine
+    FROM properties
+    WHERE landlord_id = ?
+  `).get(user.id, landlordId);
+  if (Number(row.total) > 0 && Number(row.mine) === Number(row.total)) return true;
+  res.status(403).json({ error: "This landlord statement covers properties assigned to another agent" });
+  return false;
+}
+function denyUnlessStatement(user, statementId, res) {
+  const row = getDb().prepare("SELECT landlord_id FROM landlord_statements WHERE id = ?").get(statementId);
+  if (!row) {
+    res.status(404).json({ error: "Statement not found" });
+    return false;
+  }
+  return denyUnlessExclusiveLandlord(user, Number(row.landlord_id), res);
+}
+
+// server/routes/properties.ts
 var propertiesRouter = Router3();
 propertiesRouter.get("/", (req, res) => {
   const user = req.currentUser;
@@ -3314,7 +3501,7 @@ propertiesRouter.post("/", requireRole("agent"), (req, res) => {
     return;
   }
   const db = getDb();
-  const assignedAgentId = req.currentUser.role === "agent" ? req.currentUser.id : req.body.assigned_agent_id ? Number(req.body.assigned_agent_id) : null;
+  const assignedAgentId2 = req.currentUser.role === "agent" ? req.currentUser.id : req.body.assigned_agent_id ? Number(req.body.assigned_agent_id) : null;
   const result = db.prepare(`
     INSERT INTO properties (
       landlord_id, assigned_agent_id, name, category, street_address, suburb, city, province,
@@ -3323,7 +3510,7 @@ propertiesRouter.post("/", requireRole("agent"), (req, res) => {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     Number(landlord_id),
-    assignedAgentId,
+    assignedAgentId2,
     String(name),
     String(category || "Residential"),
     String(street_address),
@@ -3341,6 +3528,7 @@ propertiesRouter.post("/", requireRole("agent"), (req, res) => {
 });
 propertiesRouter.put("/:id", requireRole("agent"), (req, res) => {
   const propId = Number(req.params.id);
+  if (!denyUnlessProperty(req.currentUser, propId, res)) return;
   const {
     name,
     category,
@@ -3387,6 +3575,7 @@ propertiesRouter.put("/:id", requireRole("agent"), (req, res) => {
 });
 propertiesRouter.post("/:id/units", requireRole("agent"), (req, res) => {
   const propertyId = Number(req.params.id);
+  if (!denyUnlessProperty(req.currentUser, propertyId, res)) return;
   const {
     unit_number,
     unit_type,
@@ -3432,6 +3621,7 @@ propertiesRouter.post("/:id/units", requireRole("agent"), (req, res) => {
 });
 propertiesRouter.put("/units/:unitId", requireRole("agent"), (req, res) => {
   const unitId = Number(req.params.unitId);
+  if (!denyUnlessUnit(req.currentUser, unitId, res)) return;
   const { status, market_rent, deposit_required, listing_headline } = req.body;
   const db = getDb();
   db.prepare(`
@@ -3466,6 +3656,7 @@ propertiesRouter.post("/compliance", requireRole("agent"), (req, res) => {
     res.status(400).json({ error: "Missing required compliance certificate fields" });
     return;
   }
+  if (!denyUnlessProperty(req.currentUser, Number(property_id), res)) return;
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO compliance_certificates (
@@ -3486,6 +3677,7 @@ propertiesRouter.post("/compliance", requireRole("agent"), (req, res) => {
 });
 propertiesRouter.put("/compliance/:id", requireRole("agent"), (req, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessCompliance(req.currentUser, id, res)) return;
   const { certificate_number, issued_by, issue_date, expiry_date, status, notes } = req.body;
   const db = getDb();
   db.prepare(`
@@ -3561,6 +3753,7 @@ applicationsRouter.post("/", requireRole("agent"), (req, res) => {
     res.status(400).json({ error: "Unit, applicant name, and email are required" });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser, Number(unit_id), res)) return;
   const db = getDb();
   let resolvedViewingId = viewing_id ? Number(viewing_id) : null;
   let resolvedLeadId = lead_id ? Number(lead_id) : null;
@@ -3649,6 +3842,7 @@ applicationsRouter.post("/:id/schedule-viewing", requireRole("agent"), (req, res
     res.status(404).json({ error: "Application not found" });
     return;
   }
+  if (!denyUnlessApplication(req.currentUser, appId, res)) return;
   const pvRes = db.prepare(`
     INSERT INTO property_viewings (
       lead_id, prospect_name, prospect_phone, prospect_email, prospect_source,
@@ -3691,6 +3885,7 @@ applicationsRouter.put("/:id", requireRole("agent", "landlord"), (req, res) => {
     landlord_recommendation
   } = req.body;
   const db = getDb();
+  if (user.role === "agent" && !denyUnlessApplication(user, id, res)) return;
   if (user.role === "landlord") {
     const rec = String(landlord_recommendation || "Approved by Landlord");
     const nextStage = stage === "Approved" || stage === "Declined" ? String(stage) : null;
@@ -3737,6 +3932,7 @@ applicationsRouter.post("/:id/onboard", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Application not found" });
     return;
   }
+  if (!denyUnlessApplication(req.currentUser, appId, res)) return;
   const existingUser = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)").get(String(appRow.applicant_email));
   let tenantId;
   if (existingUser) {
@@ -3899,6 +4095,7 @@ leasesRouter.post("/", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Unit not found" });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser, unitInfo.id, res)) return;
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;
   const trustRef = `PP-TR-${unitInfo.id}-${Math.floor(100 + Math.random() * 899)}`;
   const rent = Number(monthly_rent);
@@ -3936,6 +4133,7 @@ leasesRouter.post("/:id/renew", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Lease not found" });
     return;
   }
+  if (!denyUnlessLease(req.currentUser, leaseId, res)) return;
   const esc = Number(lease.escalation_pct || 8);
   const nextRent = proposed_rent ? Number(proposed_rent) : Math.round(Number(lease.monthly_rent) * (1 + esc / 100));
   const endDt = /* @__PURE__ */ new Date(`${String(lease.end_date)}T00:00:00Z`);
@@ -3968,6 +4166,7 @@ leasesRouter.post("/:id/respond-renewal", requireRole("tenant", "agent"), (req, 
     res.status(404).json({ error: "Lease not found" });
     return;
   }
+  if (req.currentUser.role === "agent" && !denyUnlessLease(req.currentUser, leaseId, res)) return;
   if (accept && lease.renewal_proposed_rent && lease.renewal_proposed_end_date) {
     db.prepare(`
       UPDATE leases
@@ -3993,6 +4192,7 @@ leasesRouter.post("/:id/terminate-notice", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Lease not found" });
     return;
   }
+  if (!denyUnlessLease(req.currentUser, leaseId, res)) return;
   db.prepare("UPDATE leases SET status = 'Notice Given' WHERE id = ?").run(leaseId);
   const inspRes = db.prepare(`
     INSERT INTO inspections (unit_id, lease_id, inspection_type, scheduled_date, status, overall_summary)
@@ -4077,6 +4277,7 @@ financialsRouter.post("/invoices", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Lease not found" });
     return;
   }
+  if (!denyUnlessLease(req.currentUser, Number(lease_id), res)) return;
   const rent = rent_amount !== void 0 ? Number(rent_amount) : Number(lease.monthly_rent);
   const elec = Number(utilities_electricity || 0);
   const water = Number(utilities_water || 0);
@@ -4170,6 +4371,7 @@ financialsRouter.post("/invoices/:id/pay", requireRole("agent", "tenant"), (req,
     res.status(403).json({ error: "Cannot pay another tenant invoice" });
     return;
   }
+  if (user.role === "agent" && !denyUnlessInvoice(user, invoiceId, res)) return;
   const remaining = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
   const payAmount = amount ? Number(amount) : remaining;
   if (payAmount <= 0) {
@@ -4224,6 +4426,7 @@ financialsRouter.post("/invoices/:id/arrears-notice", requireRole("agent"), (req
     res.status(404).json({ error: "Invoice not found" });
     return;
   }
+  if (!denyUnlessInvoice(req.currentUser, invoiceId, res)) return;
   db.prepare("UPDATE invoices SET arrears_stage = ?, status = 'Overdue' WHERE id = ?").run(nextStage, invoiceId);
   const outstanding = Math.round((Number(inv.total_amount) - Number(inv.amount_paid)) * 100) / 100;
   db.prepare(`
@@ -4259,8 +4462,16 @@ financialsRouter.post("/statements/generate", requireRole("agent"), (req, res) =
   const db = getDb();
   const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all();
   let generated = 0;
+  const agentId = req.currentUser.role === "agent" ? req.currentUser.id : null;
   for (const ld of landlords) {
     const ldId = Number(ld.id);
+    if (agentId != null) {
+      const scope = db.prepare(`
+        SELECT COUNT(*) AS total, SUM(CASE WHEN assigned_agent_id = ? THEN 1 ELSE 0 END) AS mine
+        FROM properties WHERE landlord_id = ?
+      `).get(agentId, ldId);
+      if (!(Number(scope.total) > 0 && Number(scope.mine) === Number(scope.total))) continue;
+    }
     const exists = db.prepare("SELECT id FROM landlord_statements WHERE landlord_id = ? AND billing_period = ?").get(ldId, period);
     if (exists) continue;
     const grossRow = db.prepare(`
@@ -4301,6 +4512,7 @@ financialsRouter.post("/statements/:id/payout", requireRole("agent"), (req, res)
   const id = Number(req.params.id);
   const { payout_reference, payout_date } = req.body;
   const db = getDb();
+  if (!denyUnlessStatement(req.currentUser, id, res)) return;
   const ref = payout_reference || `EFT-OUT-${Date.now().toString().slice(-6)}`;
   const date = payout_date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   db.prepare(`
@@ -4376,6 +4588,7 @@ maintenanceRouter.post("/", requireRole("agent", "tenant"), (req, res) => {
     }
     resolvedUnitId = lease.unit_id;
   } else if (resolvedUnitId) {
+    if (!denyUnlessUnit(user, resolvedUnitId, res)) return;
     const activeLease = db.prepare("SELECT tenant_id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(resolvedUnitId);
     tenantId = activeLease ? activeLease.tenant_id : null;
   }
@@ -4426,6 +4639,7 @@ maintenanceRouter.put("/:id", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Ticket not found" });
     return;
   }
+  if (!denyUnlessTicket(req.currentUser, ticketId, res)) return;
   const nextQuote = quoted_amount !== void 0 && quoted_amount !== "" ? Number(quoted_amount) : ticket.quoted_amount !== null ? Number(ticket.quoted_amount) : null;
   const limit = Number(ticket.maintenance_auto_approve_limit || 2500);
   let nextStatus = status ? String(status) : String(ticket.status);
@@ -4469,6 +4683,7 @@ maintenanceRouter.post("/:id/landlord-decision", requireRole("landlord", "agent"
     return;
   }
   const db = getDb();
+  if (req.currentUser.role === "agent" && !denyUnlessTicket(req.currentUser, ticketId, res)) return;
   const nextStatus = decision === "Approved" ? "Approved & Scheduled" : "Awaiting Quote";
   db.prepare(`
     UPDATE maintenance_tickets
@@ -4545,6 +4760,7 @@ inspectionsRouter.post("/", requireRole("agent"), (req, res) => {
     res.status(400).json({ error: "Unit, inspection type, and scheduled date are required" });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser, Number(unit_id), res)) return;
   const db = getDb();
   let resolvedLeaseId = lease_id ? Number(lease_id) : null;
   if (!resolvedLeaseId) {
@@ -4578,6 +4794,7 @@ inspectionsRouter.put("/:id", requireRole("agent"), (req, res) => {
   const inspId = Number(req.params.id);
   const { status, overall_summary, agent_signed, items } = req.body;
   const db = getDb();
+  if (!denyUnlessInspection(req.currentUser, inspId, res)) return;
   let totalDeduction = 0;
   if (Array.isArray(items)) {
     const updateItem = db.prepare(`
@@ -4884,6 +5101,7 @@ communicationsRouter.post("/messages", (req, res) => {
     res.status(400).json({ error: "Recipient participant is required" });
     return;
   }
+  if (user.role === "agent" && property_id && !denyUnlessProperty(user, Number(property_id), res)) return;
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO messages (
@@ -4918,6 +5136,7 @@ communicationsRouter.post("/announcements", requireRole("agent"), (req, res) => 
     res.status(400).json({ error: "Title and message body are required" });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser, Number(property_id), res)) return;
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO announcements (title, body, audience, property_id, priority)
@@ -4937,6 +5156,8 @@ communicationsRouter.post("/documents", requireRole("agent"), (req, res) => {
     res.status(400).json({ error: "Title, category, and document content are required" });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser, Number(property_id), res)) return;
+  if (!property_id && lease_id && !denyUnlessLease(req.currentUser, Number(lease_id), res)) return;
   const db = getDb();
   const safeName = String(file_name || `${String(title).replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`);
   const result = db.prepare(`
@@ -5110,6 +5331,7 @@ leadsRouter.post("/", requireRole("agent"), (req, res) => {
   }
   const db = getDb();
   const unitId = preferred_unit_id ? Number(preferred_unit_id) : null;
+  if (unitId && !denyUnlessUnit(req.currentUser, unitId, res)) return;
   const resolvedTemp = temperature === "Hot" || temperature === "Cold" ? String(temperature) : "Warm";
   const resolvedStatus = log_initial_viewing ? initial_viewing_status === "Attended" ? resolvedTemp === "Cold" ? "Cold / Lost" : "Shown Property" : "Viewing Scheduled" : String(status || (resolvedTemp === "Cold" ? "Cold / Lost" : "New Lead"));
   const result = db.prepare(`
@@ -5156,6 +5378,10 @@ leadsRouter.post("/", requireRole("agent"), (req, res) => {
 });
 leadsRouter.put("/:id", requireRole("agent"), (req, res) => {
   const leadId = Number(req.params.id);
+  if (!denyUnlessLead(req.currentUser, leadId, res)) return;
+  if (req.body && req.body.preferred_unit_id) {
+    if (!denyUnlessUnit(req.currentUser, Number(req.body.preferred_unit_id), res)) return;
+  }
   const {
     full_name,
     email,
@@ -5209,6 +5435,7 @@ leadsRouter.put("/:id", requireRole("agent"), (req, res) => {
 });
 leadsRouter.delete("/:id", requireRole("agent"), (req, res) => {
   const leadId = Number(req.params.id);
+  if (!denyUnlessLead(req.currentUser, leadId, res)) return;
   const db = getDb();
   db.prepare("DELETE FROM leads WHERE id = ?").run(leadId);
   res.json({ ok: true });
@@ -5246,8 +5473,10 @@ leadsRouter.post("/viewings", requireRole("agent"), (req, res) => {
     }
     resolvedPropertyId = u.property_id;
   }
+  if (!denyUnlessProperty(req.currentUser, resolvedPropertyId, res)) return;
   const viewingStatus = String(status || "Scheduled");
   const resolvedLeadId = hasLead ? Number(lead_id) : null;
+  if (resolvedLeadId && !denyUnlessLead(req.currentUser, resolvedLeadId, res)) return;
   const resolvedInterest = String(interest_level || (viewingStatus === "Attended" ? "Warm" : "Pending"));
   const result = db.prepare(`
     INSERT INTO property_viewings (
@@ -5295,6 +5524,7 @@ leadsRouter.put("/viewings/:id", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Viewing record not found" });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser, viewingId, res)) return;
   db.prepare(`
     UPDATE property_viewings
     SET viewing_date = COALESCE(?, viewing_date),
@@ -5352,6 +5582,7 @@ leadsRouter.post("/viewings/:id/complete", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Viewing appointment not found" });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser, viewingId, res)) return;
   const finalAttendance = attendance || "Attended";
   const finalTemp = temperature === "Hot" || temperature === "Cold" ? temperature : finalAttendance === "No-Show" || finalAttendance === "Cancelled" ? "Cold" : "Warm";
   let resolvedLeadId = viewing.lead_id ? Number(viewing.lead_id) : null;
@@ -5487,6 +5718,7 @@ leadsRouter.post("/viewings/:id/create-application", requireRole("agent"), (req,
     res.status(404).json({ error: "Viewing record not found" });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser, viewingId, res)) return;
   if (viewing.application_id) {
     res.json({ ok: true, applicationId: Number(viewing.application_id), alreadyLinked: true });
     return;
@@ -5546,6 +5778,7 @@ leadsRouter.post("/:id/convert-to-application", requireRole("agent"), (req, res)
     res.status(404).json({ error: "Lead not found" });
     return;
   }
+  if (!denyUnlessLead(req.currentUser, leadId, res)) return;
   let targetUnitId = unit_id ? Number(unit_id) : 0;
   if (!targetUnitId) {
     const lastViewing = db.prepare(`
@@ -5557,13 +5790,19 @@ leadsRouter.post("/:id/convert-to-application", requireRole("agent"), (req, res)
     targetUnitId = lastViewing?.unit_id || Number(lead.preferred_unit_id || 0);
   }
   if (!targetUnitId) {
-    const fallbackUnit = db.prepare("SELECT id FROM units WHERE status != 'Occupied' LIMIT 1").get();
+    const fallbackUnit = req.currentUser.role === "agent" ? db.prepare(`
+          SELECT un.id FROM units un
+          JOIN properties p ON p.id = un.property_id
+          WHERE un.status != 'Occupied' AND p.assigned_agent_id = ?
+          LIMIT 1
+        `).get(req.currentUser.id) : db.prepare("SELECT id FROM units WHERE status != 'Occupied' LIMIT 1").get();
     targetUnitId = fallbackUnit?.id || 0;
   }
   if (!targetUnitId) {
     res.status(400).json({ error: "Select a target unit before converting to an application" });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser, targetUnitId, res)) return;
   const lastViewingForLink = db.prepare(`
     SELECT id, viewing_date, feedback FROM property_viewings
     WHERE lead_id = ?
@@ -6062,6 +6301,7 @@ marketingRouter.post("/posts", requireRole("agent"), (req, res) => {
     }
     resolvedPropertyId = u.property_id;
   }
+  if (!denyUnlessProperty(req.currentUser, resolvedPropertyId, res)) return;
   const resolvedStatus = status === "Published" || status === "Scheduled" ? String(status) : "Draft";
   const nowStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace("T", " ");
   const publishedAt = resolvedStatus === "Published" ? nowStr : "";
@@ -6100,6 +6340,7 @@ marketingRouter.put("/posts/:id", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Marketing post not found" });
     return;
   }
+  if (!denyUnlessMarketingPost(req.currentUser, id, res)) return;
   const nextStatus = status ? String(status) : String(existing.status);
   const nowStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace("T", " ");
   const becomingPublished = nextStatus === "Published" && existing.status !== "Published";
@@ -6140,6 +6381,7 @@ marketingRouter.put("/posts/:id", requireRole("agent"), (req, res) => {
 });
 marketingRouter.delete("/posts/:id", requireRole("agent"), (req, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessMarketingPost(req.currentUser, id, res)) return;
   const db = getDb();
   db.prepare("DELETE FROM marketing_posts WHERE id = ?").run(id);
   res.json({ ok: true });
@@ -6151,6 +6393,7 @@ marketingRouter.post("/posts/:id/log-inquiry", requireRole("agent"), (req, res) 
     res.status(400).json({ error: "Prospect full name is required" });
     return;
   }
+  if (!denyUnlessMarketingPost(req.currentUser, postId, res)) return;
   const db = getDb();
   const post = db.prepare(`
     SELECT mp.*, p.suburb, un.market_rent
@@ -6252,6 +6495,8 @@ workRouter.post("/", requireRole("agent", "agency"), (req, res) => {
     res.status(400).json({ error: "Work title and description are required" });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser, Number(property_id), res)) return;
+  if (!property_id && unit_id && !denyUnlessUnit(req.currentUser, Number(unit_id), res)) return;
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO agent_work_logs (
@@ -6276,6 +6521,7 @@ workRouter.post("/", requireRole("agent", "agency"), (req, res) => {
 });
 workRouter.put("/:id", requireRole("agent", "agency"), (req, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessWorkLog(req.currentUser, id, res)) return;
   const { title, description, outcome, hours_spent, work_date, work_type, visible_to_landlord, featured } = req.body;
   const db = getDb();
   db.prepare(`
@@ -6304,6 +6550,7 @@ workRouter.put("/:id", requireRole("agent", "agency"), (req, res) => {
 });
 workRouter.delete("/:id", requireRole("agent", "agency"), (req, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessWorkLog(req.currentUser, id, res)) return;
   const db = getDb();
   db.prepare("DELETE FROM agent_work_logs WHERE id = ?").run(id);
   res.json({ ok: true });
@@ -6375,6 +6622,7 @@ shareLinksRouter.post("/", attachUser, requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Property not found" });
     return;
   }
+  if (!denyUnlessProperty(req.currentUser, Number(property_id), res)) return;
   const cleanedDocs = Array.isArray(required_docs) && required_docs.length > 0 ? required_docs.map((d) => String(d).trim()).filter(Boolean) : [...DEFAULT_REQUIRED_DOCS];
   const token = `pp-${crypto.randomBytes(4).toString("hex")}`;
   const resolvedUnitId = unit_id ? Number(unit_id) : null;

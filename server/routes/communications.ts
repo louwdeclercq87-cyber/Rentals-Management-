@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessLease, denyUnlessProperty } from '../access.ts';
 
 export const communicationsRouter = Router();
 
@@ -260,6 +261,7 @@ communicationsRouter.post('/messages', (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Recipient participant is required' });
     return;
   }
+  if (user.role === 'agent' && property_id && !denyUnlessProperty(user, Number(property_id), res)) return;
 
   const db = getDb();
   const result = db.prepare(`
@@ -300,6 +302,7 @@ communicationsRouter.post('/announcements', requireRole('agent'), (req: AuthedRe
     res.status(400).json({ error: 'Title and message body are required' });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser!, Number(property_id), res)) return;
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO announcements (title, body, audience, property_id, priority)
@@ -320,6 +323,8 @@ communicationsRouter.post('/documents', requireRole('agent'), (req: AuthedReques
     res.status(400).json({ error: 'Title, category, and document content are required' });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser!, Number(property_id), res)) return;
+  if (!property_id && lease_id && !denyUnlessLease(req.currentUser!, Number(lease_id), res)) return;
   const db = getDb();
   const safeName = String(file_name || `${String(title).replace(/[^a-zA-Z0-9]+/g, '_')}.pdf`);
   const result = db.prepare(`

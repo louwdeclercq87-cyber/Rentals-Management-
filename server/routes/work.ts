@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessProperty, denyUnlessUnit, denyUnlessWorkLog } from '../access.ts';
 
 export const workRouter = Router();
 
@@ -74,6 +75,8 @@ workRouter.post('/', requireRole('agent', 'agency'), (req: AuthedRequest, res) =
     res.status(400).json({ error: 'Work title and description are required' });
     return;
   }
+  if (property_id && !denyUnlessProperty(req.currentUser!, Number(property_id), res)) return;
+  if (!property_id && unit_id && !denyUnlessUnit(req.currentUser!, Number(unit_id), res)) return;
 
   const db = getDb();
   const result = db.prepare(`
@@ -101,6 +104,7 @@ workRouter.post('/', requireRole('agent', 'agency'), (req: AuthedRequest, res) =
 
 workRouter.put('/:id', requireRole('agent', 'agency'), (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessWorkLog(req.currentUser!, id, res)) return;
   const { title, description, outcome, hours_spent, work_date, work_type, visible_to_landlord, featured } = req.body as Record<string, unknown>;
   const db = getDb();
 
@@ -132,6 +136,7 @@ workRouter.put('/:id', requireRole('agent', 'agency'), (req: AuthedRequest, res)
 
 workRouter.delete('/:id', requireRole('agent', 'agency'), (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessWorkLog(req.currentUser!, id, res)) return;
   const db = getDb();
   db.prepare('DELETE FROM agent_work_logs WHERE id = ?').run(id);
   res.json({ ok: true });

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessLease, denyUnlessUnit } from '../access.ts';
 
 export const leasesRouter = Router();
 
@@ -63,6 +64,7 @@ leasesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Unit not found' });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser!, unitInfo.id, res)) return;
 
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;
   const trustRef = `PP-TR-${unitInfo.id}-${Math.floor(100 + Math.random() * 899)}`;
@@ -110,6 +112,7 @@ leasesRouter.post('/:id/renew', requireRole('agent'), (req: AuthedRequest, res) 
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (!denyUnlessLease(req.currentUser!, leaseId, res)) return;
 
   const esc = Number(lease.escalation_pct || 8.0);
   const nextRent = proposed_rent ? Number(proposed_rent) : Math.round(Number(lease.monthly_rent) * (1 + esc / 100));
@@ -146,6 +149,7 @@ leasesRouter.post('/:id/respond-renewal', requireRole('tenant', 'agent'), (req: 
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (req.currentUser!.role === 'agent' && !denyUnlessLease(req.currentUser!, leaseId, res)) return;
 
   if (accept && lease.renewal_proposed_rent && lease.renewal_proposed_end_date) {
     db.prepare(`
@@ -174,6 +178,7 @@ leasesRouter.post('/:id/terminate-notice', requireRole('agent'), (req: AuthedReq
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (!denyUnlessLease(req.currentUser!, leaseId, res)) return;
 
   db.prepare("UPDATE leases SET status = 'Notice Given' WHERE id = ?").run(leaseId);
 

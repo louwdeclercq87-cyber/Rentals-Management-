@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessInvoice, denyUnlessLease, denyUnlessStatement } from '../access.ts';
 
 export const financialsRouter = Router();
 
@@ -72,6 +73,7 @@ financialsRouter.post('/invoices', requireRole('agent'), (req: AuthedRequest, re
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (!denyUnlessLease(req.currentUser!, Number(lease_id), res)) return;
 
   const rent = rent_amount !== undefined ? Number(rent_amount) : Number(lease.monthly_rent);
   const elec = Number(utilities_electricity || 0);
@@ -175,6 +177,7 @@ financialsRouter.post('/invoices/:id/pay', requireRole('agent', 'tenant'), (req:
     res.status(403).json({ error: 'Cannot pay another tenant invoice' });
     return;
   }
+  if (user.role === 'agent' && !denyUnlessInvoice(user, invoiceId, res)) return;
 
   const remaining = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
   const payAmount = amount ? Number(amount) : remaining;
@@ -240,6 +243,7 @@ financialsRouter.post('/invoices/:id/arrears-notice', requireRole('agent'), (req
     res.status(404).json({ error: 'Invoice not found' });
     return;
   }
+  if (!denyUnlessInvoice(req.currentUser!, invoiceId, res)) return;
 
   db.prepare("UPDATE invoices SET arrears_stage = ?, status = 'Overdue' WHERE id = ?").run(nextStage, invoiceId);
 
@@ -286,9 +290,17 @@ financialsRouter.post('/statements/generate', requireRole('agent'), (req: Authed
 
   const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all() as Array<Record<string, unknown>>;
   let generated = 0;
+  const agentId = req.currentUser!.role === 'agent' ? req.currentUser!.id : null;
 
   for (const ld of landlords) {
     const ldId = Number(ld.id);
+    if (agentId != null) {
+      const scope = db.prepare(`
+        SELECT COUNT(*) AS total, SUM(CASE WHEN assigned_agent_id = ? THEN 1 ELSE 0 END) AS mine
+        FROM properties WHERE landlord_id = ?
+      `).get(agentId, ldId) as { total: number; mine: number };
+      if (!(Number(scope.total) > 0 && Number(scope.mine) === Number(scope.total))) continue;
+    }
     const exists = db.prepare('SELECT id FROM landlord_statements WHERE landlord_id = ? AND billing_period = ?').get(ldId, period);
     if (exists) continue;
 
@@ -336,6 +348,7 @@ financialsRouter.post('/statements/:id/payout', requireRole('agent'), (req: Auth
   const id = Number(req.params.id);
   const { payout_reference, payout_date } = req.body as { payout_reference?: string; payout_date?: string };
   const db = getDb();
+  if (!denyUnlessStatement(req.currentUser!, id, res)) return;
   const ref = payout_reference || `EFT-OUT-${Date.now().toString().slice(-6)}`;
   const date = payout_date || new Date().toISOString().slice(0, 10);
 

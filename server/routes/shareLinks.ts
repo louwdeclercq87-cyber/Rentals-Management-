@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { attachUser, requireRole } from '../middleware.ts';
+import { denyUnlessProperty } from '../access.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
 export const shareLinksRouter = Router();
@@ -86,6 +87,7 @@ shareLinksRouter.post('/', attachUser, requireRole('agent'), (req: AuthedRequest
     res.status(404).json({ error: 'Property not found' });
     return;
   }
+  if (!denyUnlessProperty(req.currentUser!, Number(property_id), res)) return;
 
   const cleanedDocs = Array.isArray(required_docs) && required_docs.length > 0
     ? required_docs.map((d) => String(d).trim()).filter(Boolean)

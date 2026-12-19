@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessCompliance, denyUnlessProperty, denyUnlessUnit } from '../access.ts';
 
 export const propertiesRouter = Router();
 
@@ -114,6 +115,7 @@ propertiesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
 
 propertiesRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) => {
   const propId = Number(req.params.id);
+  if (!denyUnlessProperty(req.currentUser!, propId, res)) return;
   const {
     name, category, street_address, suburb, city, province,
     municipal_account_ref, body_corporate_name, monthly_levy_estimate, commission_pct, access_notes,
@@ -154,6 +156,7 @@ propertiesRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) => 
 
 propertiesRouter.post('/:id/units', requireRole('agent'), (req: AuthedRequest, res) => {
   const propertyId = Number(req.params.id);
+  if (!denyUnlessProperty(req.currentUser!, propertyId, res)) return;
   const {
     unit_number, unit_type, bedrooms, bathrooms, parking_bays, size_sqm,
     market_rent, deposit_required, status, electricity_type, water_type, listing_headline,
@@ -193,6 +196,7 @@ propertiesRouter.post('/:id/units', requireRole('agent'), (req: AuthedRequest, r
 
 propertiesRouter.put('/units/:unitId', requireRole('agent'), (req: AuthedRequest, res) => {
   const unitId = Number(req.params.unitId);
+  if (!denyUnlessUnit(req.currentUser!, unitId, res)) return;
   const { status, market_rent, deposit_required, listing_headline } = req.body as Record<string, unknown>;
   const db = getDb();
   db.prepare(`
@@ -222,6 +226,7 @@ propertiesRouter.post('/compliance', requireRole('agent'), (req: AuthedRequest, 
     res.status(400).json({ error: 'Missing required compliance certificate fields' });
     return;
   }
+  if (!denyUnlessProperty(req.currentUser!, Number(property_id), res)) return;
 
   const db = getDb();
   const result = db.prepare(`
@@ -245,6 +250,7 @@ propertiesRouter.post('/compliance', requireRole('agent'), (req: AuthedRequest, 
 
 propertiesRouter.put('/compliance/:id', requireRole('agent'), (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
+  if (!denyUnlessCompliance(req.currentUser!, id, res)) return;
   const { certificate_number, issued_by, issue_date, expiry_date, status, notes } = req.body as Record<string, unknown>;
   const db = getDb();
   db.prepare(`

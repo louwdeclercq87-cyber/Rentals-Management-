@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessTicket, denyUnlessUnit } from '../access.ts';
 
 export const maintenanceRouter = Router();
 
@@ -75,6 +76,7 @@ maintenanceRouter.post('/', requireRole('agent', 'tenant'), (req: AuthedRequest,
     }
     resolvedUnitId = lease.unit_id;
   } else if (resolvedUnitId) {
+    if (!denyUnlessUnit(user, resolvedUnitId, res)) return;
     const activeLease = db.prepare("SELECT tenant_id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(resolvedUnitId) as { tenant_id: number } | undefined;
     tenantId = activeLease ? activeLease.tenant_id : null;
   }
@@ -125,6 +127,7 @@ maintenanceRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) =>
     res.status(404).json({ error: 'Ticket not found' });
     return;
   }
+  if (!denyUnlessTicket(req.currentUser!, ticketId, res)) return;
 
   const nextQuote = quoted_amount !== undefined && quoted_amount !== '' ? Number(quoted_amount) : (ticket.quoted_amount !== null ? Number(ticket.quoted_amount) : null);
   const limit = Number(ticket.maintenance_auto_approve_limit || 2500);
@@ -176,6 +179,7 @@ maintenanceRouter.post('/:id/landlord-decision', requireRole('landlord', 'agent'
   }
 
   const db = getDb();
+  if (req.currentUser!.role === 'agent' && !denyUnlessTicket(req.currentUser!, ticketId, res)) return;
   const nextStatus = decision === 'Approved' ? 'Approved & Scheduled' : 'Awaiting Quote';
   db.prepare(`
     UPDATE maintenance_tickets

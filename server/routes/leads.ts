@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessLead, denyUnlessProperty, denyUnlessUnit, denyUnlessViewing } from '../access.ts';
 
 export const leadsRouter = Router();
 
@@ -154,6 +155,7 @@ leadsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
 
   const db = getDb();
   const unitId = preferred_unit_id ? Number(preferred_unit_id) : null;
+  if (unitId && !denyUnlessUnit(req.currentUser!, unitId, res)) return;
   const resolvedTemp = temperature === 'Hot' || temperature === 'Cold' ? String(temperature) : 'Warm';
   const resolvedStatus = log_initial_viewing
     ? (initial_viewing_status === 'Attended' ? (resolvedTemp === 'Cold' ? 'Cold / Lost' : 'Shown Property') : 'Viewing Scheduled')
@@ -207,6 +209,10 @@ leadsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
 
 leadsRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) => {
   const leadId = Number(req.params.id);
+  if (!denyUnlessLead(req.currentUser!, leadId, res)) return;
+  if (req.body && (req.body as Record<string, unknown>).preferred_unit_id) {
+    if (!denyUnlessUnit(req.currentUser!, Number((req.body as Record<string, unknown>).preferred_unit_id), res)) return;
+  }
   const {
     full_name, email, phone, source, status, temperature, budget_min, budget_max,
     preferred_area, desired_move_in, preferred_unit_id, next_follow_up, notes,
@@ -252,6 +258,7 @@ leadsRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) => {
 
 leadsRouter.delete('/:id', requireRole('agent'), (req: AuthedRequest, res) => {
   const leadId = Number(req.params.id);
+  if (!denyUnlessLead(req.currentUser!, leadId, res)) return;
   const db = getDb();
   db.prepare('DELETE FROM leads WHERE id = ?').run(leadId);
   res.json({ ok: true });
@@ -284,9 +291,11 @@ leadsRouter.post('/viewings', requireRole('agent'), (req: AuthedRequest, res) =>
     }
     resolvedPropertyId = u.property_id;
   }
+  if (!denyUnlessProperty(req.currentUser!, resolvedPropertyId, res)) return;
 
   const viewingStatus = String(status || 'Scheduled');
   const resolvedLeadId = hasLead ? Number(lead_id) : null;
+  if (resolvedLeadId && !denyUnlessLead(req.currentUser!, resolvedLeadId, res)) return;
   const resolvedInterest = String(interest_level || (viewingStatus === 'Attended' ? 'Warm' : 'Pending'));
 
   const result = db.prepare(`
@@ -340,6 +349,7 @@ leadsRouter.put('/viewings/:id', requireRole('agent'), (req: AuthedRequest, res)
     res.status(404).json({ error: 'Viewing record not found' });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser!, viewingId, res)) return;
 
   db.prepare(`
     UPDATE property_viewings
@@ -413,6 +423,7 @@ leadsRouter.post('/viewings/:id/complete', requireRole('agent'), (req: AuthedReq
     res.status(404).json({ error: 'Viewing appointment not found' });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser!, viewingId, res)) return;
 
   const finalAttendance = attendance || 'Attended';
   const finalTemp: 'Hot' | 'Warm' | 'Cold' =
@@ -574,6 +585,7 @@ leadsRouter.post('/viewings/:id/create-application', requireRole('agent'), (req:
     res.status(404).json({ error: 'Viewing record not found' });
     return;
   }
+  if (!denyUnlessViewing(req.currentUser!, viewingId, res)) return;
 
   if (viewing.application_id) {
     res.json({ ok: true, applicationId: Number(viewing.application_id), alreadyLinked: true });
@@ -641,6 +653,7 @@ leadsRouter.post('/:id/convert-to-application', requireRole('agent'), (req: Auth
     res.status(404).json({ error: 'Lead not found' });
     return;
   }
+  if (!denyUnlessLead(req.currentUser!, leadId, res)) return;
 
   let targetUnitId = unit_id ? Number(unit_id) : 0;
   if (!targetUnitId) {
@@ -654,7 +667,14 @@ leadsRouter.post('/:id/convert-to-application', requireRole('agent'), (req: Auth
   }
 
   if (!targetUnitId) {
-    const fallbackUnit = db.prepare("SELECT id FROM units WHERE status != 'Occupied' LIMIT 1").get() as { id: number } | undefined;
+    const fallbackUnit = req.currentUser!.role === 'agent'
+      ? db.prepare(`
+          SELECT un.id FROM units un
+          JOIN properties p ON p.id = un.property_id
+          WHERE un.status != 'Occupied' AND p.assigned_agent_id = ?
+          LIMIT 1
+        `).get(req.currentUser!.id) as { id: number } | undefined
+      : db.prepare("SELECT id FROM units WHERE status != 'Occupied' LIMIT 1").get() as { id: number } | undefined;
     targetUnitId = fallbackUnit?.id || 0;
   }
 
@@ -662,6 +682,7 @@ leadsRouter.post('/:id/convert-to-application', requireRole('agent'), (req: Auth
     res.status(400).json({ error: 'Select a target unit before converting to an application' });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser!, targetUnitId, res)) return;
 
   const lastViewingForLink = db.prepare(`
     SELECT id, viewing_date, feedback FROM property_viewings

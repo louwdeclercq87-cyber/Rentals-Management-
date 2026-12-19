@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
+import { denyUnlessInspection, denyUnlessUnit } from '../access.ts';
 
 export const inspectionsRouter = Router();
 
@@ -53,6 +54,7 @@ inspectionsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Unit, inspection type, and scheduled date are required' });
     return;
   }
+  if (!denyUnlessUnit(req.currentUser!, Number(unit_id), res)) return;
 
   const db = getDb();
   let resolvedLeaseId = lease_id ? Number(lease_id) : null;
@@ -103,6 +105,7 @@ inspectionsRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) =>
   };
 
   const db = getDb();
+  if (!denyUnlessInspection(req.currentUser!, inspId, res)) return;
   let totalDeduction = 0;
 
   if (Array.isArray(items)) {
