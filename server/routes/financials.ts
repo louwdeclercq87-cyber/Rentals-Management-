@@ -176,10 +176,17 @@ financialsRouter.post('/invoices/:id/pay', requireRole('agent', 'tenant'), (req:
     return;
   }
 
-  const remaining = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
+  const remaining = Math.max(0, Math.round((Number(inv.total_amount) - Number(inv.amount_paid)) * 100) / 100);
   const payAmount = amount ? Number(amount) : remaining;
-  if (payAmount <= 0) {
+  if (!Number.isFinite(payAmount) || payAmount <= 0) {
     res.status(400).json({ error: 'Payment amount must be greater than zero' });
+    return;
+  }
+  // A receipt larger than the balance used to land in amount_paid and, when a
+  // statement was still pending, in gross_collected. The landlord was then paid
+  // the extra and commission was charged on it.
+  if (payAmount > remaining + 0.001) {
+    res.status(400).json({ error: 'Payment amount cannot exceed the outstanding balance' });
     return;
   }
 

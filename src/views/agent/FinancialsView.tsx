@@ -379,7 +379,7 @@ export function FinancialsView() {
         <form onSubmit={handleRecordPayment} className="space-y-4 text-sm">
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">Amount Received (R)</label>
-            <input required type="number" step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+            <input required type="number" step="0.01" min="0.01" max={payInv ? Math.max(0, payInv.total_amount - payInv.amount_paid) : undefined} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

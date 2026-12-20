@@ -4170,10 +4170,14 @@ financialsRouter.post("/invoices/:id/pay", requireRole("agent", "tenant"), (req,
     res.status(403).json({ error: "Cannot pay another tenant invoice" });
     return;
   }
-  const remaining = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
+  const remaining = Math.max(0, Math.round((Number(inv.total_amount) - Number(inv.amount_paid)) * 100) / 100);
   const payAmount = amount ? Number(amount) : remaining;
-  if (payAmount <= 0) {
+  if (!Number.isFinite(payAmount) || payAmount <= 0) {
     res.status(400).json({ error: "Payment amount must be greater than zero" });
+    return;
+  }
+  if (payAmount > remaining + 1e-3) {
+    res.status(400).json({ error: "Payment amount cannot exceed the outstanding balance" });
     return;
   }
   const newPaid = Math.round((Number(inv.amount_paid) + payAmount) * 100) / 100;
