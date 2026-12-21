@@ -64,6 +64,12 @@ leasesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     return;
   }
 
+  const activeLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitInfo.id) as { id: number; lease_code: string } | undefined;
+  if (activeLease) {
+    res.status(409).json({ error: `Unit already has active lease ${activeLease.lease_code}` });
+    return;
+  }
+
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;
   const trustRef = `PP-TR-${unitInfo.id}-${Math.floor(100 + Math.random() * 899)}`;
   const rent = Number(monthly_rent);

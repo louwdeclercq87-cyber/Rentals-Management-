@@ -707,10 +707,18 @@ export function Property360Drawer({
                                 onChange={(e) => setUnitEditForm({ ...unitEditForm, status: e.target.value })}
                                 className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs"
                               >
-                                <option>Occupied</option>
-                                <option>Vacant</option>
-                                <option>Under Application</option>
-                                <option>Maintenance</option>
+                                {u.lease_code ? (
+                                  <>
+                                    <option>Occupied</option>
+                                    <option>Maintenance</option>
+                                  </>
+                                ) : (
+                                  <>
+                                    <option>Vacant</option>
+                                    <option>Under Application</option>
+                                    <option>Maintenance</option>
+                                  </>
+                                )}
                               </select>
                             </div>
                             <div>

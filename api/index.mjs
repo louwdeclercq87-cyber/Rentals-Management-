@@ -3591,10 +3591,49 @@ propertiesRouter.post("/:id/units", requireRole("agent"), (req, res) => {
   );
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
+var UNIT_STATUSES = /* @__PURE__ */ new Set(["Occupied", "Vacant", "Under Application", "Maintenance"]);
 propertiesRouter.put("/units/:unitId", requireRole("agent"), (req, res) => {
   const unitId = Number(req.params.unitId);
   const { status, market_rent, deposit_required, listing_headline } = req.body;
   const db = getDb();
+  const unit = db.prepare("SELECT id, status FROM units WHERE id = ?").get(unitId);
+  if (!unit) {
+    res.status(404).json({ error: "Unit not found" });
+    return;
+  }
+  let nextStatus = null;
+  if (status !== void 0) {
+    nextStatus = String(status);
+    if (!UNIT_STATUSES.has(nextStatus)) {
+      res.status(400).json({ error: "Invalid unit status" });
+      return;
+    }
+    const activeLease = db.prepare("SELECT id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitId);
+    if (activeLease && (nextStatus === "Vacant" || nextStatus === "Under Application")) {
+      res.status(409).json({ error: "This unit still has an active lease, so it cannot be marked vacant or under application" });
+      return;
+    }
+    if (!activeLease && nextStatus === "Occupied") {
+      res.status(409).json({ error: "This unit has no active lease, so it cannot be marked occupied" });
+      return;
+    }
+  }
+  let nextRent = null;
+  if (market_rent !== void 0) {
+    nextRent = Number(market_rent);
+    if (!Number.isFinite(nextRent) || nextRent <= 0) {
+      res.status(400).json({ error: "Market rent must be greater than zero" });
+      return;
+    }
+  }
+  let nextDeposit = null;
+  if (deposit_required !== void 0) {
+    nextDeposit = Number(deposit_required);
+    if (!Number.isFinite(nextDeposit) || nextDeposit < 0) {
+      res.status(400).json({ error: "Deposit must be zero or greater" });
+      return;
+    }
+  }
   db.prepare(`
     UPDATE units
     SET status = COALESCE(?, status),
@@ -3603,9 +3642,9 @@ propertiesRouter.put("/units/:unitId", requireRole("agent"), (req, res) => {
         listing_headline = COALESCE(?, listing_headline)
     WHERE id = ?
   `).run(
-    status !== void 0 ? String(status) : null,
-    market_rent !== void 0 ? Number(market_rent) : null,
-    deposit_required !== void 0 ? Number(deposit_required) : null,
+    nextStatus,
+    nextRent,
+    nextDeposit,
     listing_headline !== void 0 ? String(listing_headline) : null,
     unitId
   );
@@ -3898,6 +3937,11 @@ applicationsRouter.post("/:id/onboard", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Application not found" });
     return;
   }
+  const activeLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(Number(appRow.unit_id));
+  if (activeLease) {
+    res.status(409).json({ error: `Unit already has active lease ${activeLease.lease_code}` });
+    return;
+  }
   const existingUser = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)").get(String(appRow.applicant_email));
   let tenantId;
   if (existingUser) {
@@ -4058,6 +4102,11 @@ leasesRouter.post("/", requireRole("agent"), (req, res) => {
   `).get(Number(unit_id));
   if (!unitInfo) {
     res.status(404).json({ error: "Unit not found" });
+    return;
+  }
+  const activeLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitInfo.id);
+  if (activeLease) {
+    res.status(409).json({ error: `Unit already has active lease ${activeLease.lease_code}` });
     return;
   }
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;

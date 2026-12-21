@@ -372,10 +372,56 @@ propertiesRouter.post('/:id/units', requireRole('agent'), (req: AuthedRequest, r
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
 
+const UNIT_STATUSES = new Set(['Occupied', 'Vacant', 'Under Application', 'Maintenance']);
+
 propertiesRouter.put('/units/:unitId', requireRole('agent'), (req: AuthedRequest, res) => {
   const unitId = Number(req.params.unitId);
   const { status, market_rent, deposit_required, listing_headline } = req.body as Record<string, unknown>;
   const db = getDb();
+
+  const unit = db.prepare('SELECT id, status FROM units WHERE id = ?').get(unitId) as { id: number; status: string } | undefined;
+  if (!unit) {
+    res.status(404).json({ error: 'Unit not found' });
+    return;
+  }
+
+  let nextStatus: string | null = null;
+  if (status !== undefined) {
+    nextStatus = String(status);
+    if (!UNIT_STATUSES.has(nextStatus)) {
+      res.status(400).json({ error: 'Invalid unit status' });
+      return;
+    }
+
+    const activeLease = db.prepare("SELECT id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitId) as { id: number } | undefined;
+    if (activeLease && (nextStatus === 'Vacant' || nextStatus === 'Under Application')) {
+      res.status(409).json({ error: 'This unit still has an active lease, so it cannot be marked vacant or under application' });
+      return;
+    }
+    if (!activeLease && nextStatus === 'Occupied') {
+      res.status(409).json({ error: 'This unit has no active lease, so it cannot be marked occupied' });
+      return;
+    }
+  }
+
+  let nextRent: number | null = null;
+  if (market_rent !== undefined) {
+    nextRent = Number(market_rent);
+    if (!Number.isFinite(nextRent) || nextRent <= 0) {
+      res.status(400).json({ error: 'Market rent must be greater than zero' });
+      return;
+    }
+  }
+
+  let nextDeposit: number | null = null;
+  if (deposit_required !== undefined) {
+    nextDeposit = Number(deposit_required);
+    if (!Number.isFinite(nextDeposit) || nextDeposit < 0) {
+      res.status(400).json({ error: 'Deposit must be zero or greater' });
+      return;
+    }
+  }
+
   db.prepare(`
     UPDATE units
     SET status = COALESCE(?, status),
@@ -384,9 +430,9 @@ propertiesRouter.put('/units/:unitId', requireRole('agent'), (req: AuthedRequest
         listing_headline = COALESCE(?, listing_headline)
     WHERE id = ?
   `).run(
-    status !== undefined ? String(status) : null,
-    market_rent !== undefined ? Number(market_rent) : null,
-    deposit_required !== undefined ? Number(deposit_required) : null,
+    nextStatus,
+    nextRent,
+    nextDeposit,
     listing_headline !== undefined ? String(listing_headline) : null,
     unitId
   );
