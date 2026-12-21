@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import type { UserRole } from '../types.ts';
 
 const ROLE_TABS: Array<{ id: UserRole; label: string; desc: string; color: string }> = [
-  { id: 'agency', label: 'Agency Principal', desc: 'Full agency oversight + links to each agent’s dashboard', color: 'violet' },
+  { id: 'agency', label: 'Agency Principal', desc: 'Agency-wide oversight with read-only agent performance summaries', color: 'violet' },
   { id: 'agent', label: 'Managing Agent', desc: 'Private agent workspace (3 assigned properties, no agency access)', color: 'emerald' },
   { id: 'landlord', label: 'Landlord', desc: 'Owner-only view for their properties, statements & approvals', color: 'amber' },
   { id: 'tenant', label: 'Tenant', desc: 'Tenant-only view for their lease, rent, maintenance & inspections', color: 'indigo' },
@@ -74,7 +74,7 @@ export function LoginScreen() {
             Role-Locked Portals for <span className="text-violet-400">Agencies</span>, <span className="text-emerald-400">Agents</span>, <span className="text-amber-400">Landlords</span> &amp; <span className="text-indigo-400">Tenants</span>.
           </h2>
           <p className="mt-3 text-sm text-slate-300 max-w-xl leading-relaxed">
-            Sign in with any dummy account below (password: <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">demo123</code>). Each portal is strictly isolated: Agents, Landlords, and Tenants can only access their own screens, while the Agency Principal can drill down into any agent’s dashboard.
+            Sign in with any dummy account below (password: <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">demo123</code>). Each portal is completely independent: Agencies view live agent performance summaries inside the Agency Portal, while Agents, Landlords, and Tenants only access their own screens.
           </p>
 
           {/* Role Filter Tabs */}

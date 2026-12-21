@@ -4,12 +4,12 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatZAR, formatPeriod, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge } from '../../components/ui.tsx';
-import { useAuth } from '../../context/AuthContext.tsx';
+import { AgentSummaryDrawer } from '../../components/AgentSummaryDrawer.tsx';
 import type { AgencyOverviewData } from '../../types.ts';
 
 export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
-  const { inspectAgent } = useAuth();
   const [data, setData] = useState<AgencyOverviewData | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
 
   useEffect(() => {
     apiFetch<AgencyOverviewData>('/api/agency/overview').then(setData);
@@ -173,10 +173,10 @@ export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => 
                   <div className="pt-1 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => inspectAgent(a.id)}
+                      onClick={() => setSelectedAgentId(a.id)}
                       className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs"
                     >
-                      Open Agent Dashboard <ArrowUpRight className="w-3 h-3" />
+                      View Agent Summary <ArrowUpRight className="w-3 h-3" />
                     </button>
                   </div>
                 </div>
@@ -249,6 +249,7 @@ export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => 
           )}
         </div>
       </div>
+      <AgentSummaryDrawer agentId={selectedAgentId} onClose={() => setSelectedAgentId(null)} />
     </div>
   );
 }

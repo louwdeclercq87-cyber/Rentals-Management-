@@ -2,14 +2,16 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { UserPlus, Briefcase, Building2, Edit3, ShieldCheck, ArrowUpRight } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { Modal, StatusBadge } from '../../components/ui.tsx';
+import { AgentSummaryDrawer } from '../../components/AgentSummaryDrawer.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { AgencyOverviewData, AgencyAgentMetric } from '../../types.ts';
 
 export function AgencyTeamView() {
-  const { showToast, inspectAgent } = useAuth();
+  const { showToast } = useAuth();
   const [data, setData] = useState<AgencyOverviewData | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgencyAgentMetric | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
 
   const [addForm, setAddForm] = useState({
     name: '',
@@ -167,10 +169,10 @@ export function AgencyTeamView() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => inspectAgent(a.id)}
+                  onClick={() => setSelectedAgentId(a.id)}
                   className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
                 >
-                  Open {a.name.split(' ')[0]}’s Agent Dashboard <ArrowUpRight className="w-3.5 h-3.5" />
+                  View {a.name.split(' ')[0]}’s Performance &amp; Portfolio <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -306,6 +308,7 @@ export function AgencyTeamView() {
           </div>
         </form>
       </Modal>
+      <AgentSummaryDrawer agentId={selectedAgentId} onClose={() => setSelectedAgentId(null)} />
     </div>
   );
 }

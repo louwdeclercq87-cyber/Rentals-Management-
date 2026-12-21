@@ -5953,6 +5953,128 @@ agencyRouter.put("/settings", requireRole("agency"), (req, res) => {
   );
   res.json({ ok: true });
 });
+agencyRouter.get("/agents/:id/summary", requireRole("agency"), (req, res) => {
+  const agentId = Number(req.params.id);
+  const db = getDb();
+  const agent = db.prepare(`
+    SELECT id, name, email, phone, id_or_reg_number AS ffc_number, avatar_initials,
+           entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date
+    FROM users
+    WHERE id = ? AND role = 'agent'
+  `).get(agentId);
+  if (!agent) {
+    res.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  const properties = db.prepare(`
+    SELECT p.id, p.name, p.suburb, p.city, p.province, p.commission_pct,
+           ld.name AS landlord_name, ld.entity_name AS landlord_entity,
+           (SELECT COUNT(*) FROM units u WHERE u.property_id = p.id) AS total_units,
+           (SELECT COUNT(*) FROM units u WHERE u.property_id = p.id AND u.status = 'Occupied') AS occupied_units,
+           (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units u ON u.id = l.unit_id WHERE u.property_id = p.id AND l.status != 'Ended') AS rent_roll
+    FROM properties p
+    JOIN users ld ON ld.id = p.landlord_id
+    WHERE p.assigned_agent_id = ?
+    ORDER BY p.name ASC
+  `).all(agentId);
+  const unitTotals = properties.reduce(
+    (acc, p) => {
+      acc.totalUnits += Number(p.total_units || 0);
+      acc.occupiedUnits += Number(p.occupied_units || 0);
+      acc.rentRoll += Number(p.rent_roll || 0);
+      acc.grossComm += Number(p.rent_roll || 0) * (Number(p.commission_pct || 8) / 100);
+      return acc;
+    },
+    { totalUnits: 0, occupiedUnits: 0, rentRoll: 0, grossComm: 0 }
+  );
+  const mtdFin = db.prepare(`
+    SELECT COALESCE(SUM(i.total_amount), 0) AS billed,
+           COALESCE(SUM(i.amount_paid), 0) AS collected
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE p.assigned_agent_id = ? AND i.billing_period = '2026-12'
+  `).get(agentId);
+  const arrearsRow = db.prepare(`
+    SELECT COALESCE(SUM(i.total_amount - i.amount_paid), 0) AS arrears,
+           COUNT(*) AS overdue_count
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE p.assigned_agent_id = ? AND i.status IN ('Overdue', 'Partially Paid') AND (i.total_amount - i.amount_paid) > 0
+  `).get(agentId);
+  const pipeline = {
+    activeLeads: Number(db.prepare(`
+      SELECT COUNT(DISTINCT ld.id) AS c FROM leads ld
+      LEFT JOIN units pu ON pu.id = ld.preferred_unit_id
+      LEFT JOIN properties pp ON pp.id = pu.property_id
+      WHERE ld.status NOT IN ('Converted', 'Cold / Lost')
+        AND (pp.assigned_agent_id = ? OR EXISTS (SELECT 1 FROM property_viewings pv JOIN properties vp ON vp.id = pv.property_id WHERE pv.lead_id = ld.id AND vp.assigned_agent_id = ?))
+    `).get(agentId, agentId).c),
+    hotLeads: Number(db.prepare(`
+      SELECT COUNT(DISTINCT ld.id) AS c FROM leads ld
+      LEFT JOIN units pu ON pu.id = ld.preferred_unit_id
+      LEFT JOIN properties pp ON pp.id = pu.property_id
+      WHERE ld.temperature = 'Hot' AND ld.status != 'Cold / Lost'
+        AND (pp.assigned_agent_id = ? OR EXISTS (SELECT 1 FROM property_viewings pv JOIN properties vp ON vp.id = pv.property_id WHERE pv.lead_id = ld.id AND vp.assigned_agent_id = ?))
+    `).get(agentId, agentId).c),
+    completedViewings: Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = ? AND pv.status = 'Attended'").get(agentId).c),
+    upcomingViewings: Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = ? AND pv.status = 'Scheduled'").get(agentId).c),
+    activeApplications: Number(db.prepare("SELECT COUNT(*) AS c FROM applications a JOIN units u ON u.id = a.unit_id JOIN properties p ON p.id = u.property_id WHERE p.assigned_agent_id = ? AND a.stage NOT IN ('Onboarded', 'Declined')").get(agentId).c),
+    openMaintenance: Number(db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets mt JOIN units u ON u.id = mt.unit_id JOIN properties p ON p.id = u.property_id WHERE p.assigned_agent_id = ? AND mt.status != 'Completed'").get(agentId).c)
+  };
+  const recentViewings = db.prepare(`
+    SELECT pv.id, pv.viewing_date, pv.status, pv.interest_level, pv.feedback,
+           COALESCE(ld.full_name, pv.prospect_name) AS prospect_name,
+           p.name AS property_name, un.unit_number
+    FROM property_viewings pv
+    LEFT JOIN leads ld ON ld.id = pv.lead_id
+    JOIN properties p ON p.id = pv.property_id
+    LEFT JOIN units un ON un.id = pv.unit_id
+    WHERE p.assigned_agent_id = ?
+    ORDER BY pv.viewing_date DESC
+    LIMIT 5
+  `).all(agentId);
+  const recentWorkLogs = db.prepare(`
+    SELECT w.id, w.work_type, w.title, w.outcome, w.hours_spent, w.work_date, w.featured,
+           p.name AS property_name
+    FROM agent_work_logs w
+    LEFT JOIN properties p ON p.id = w.property_id
+    WHERE w.agent_id = ? OR p.assigned_agent_id = ?
+    ORDER BY w.work_date DESC, w.id DESC
+    LIMIT 5
+  `).all(agentId, agentId);
+  const splitPct = Number(agent.agent_split_pct || 60);
+  const target = Number(agent.monthly_target || 1e4);
+  const grossComm = Math.round(unitTotals.grossComm * 100) / 100;
+  const agentPayout = Math.round(grossComm * (splitPct / 100) * 100) / 100;
+  const agencyRetained = Math.round((grossComm - agentPayout) * 100) / 100;
+  res.json({
+    agent,
+    kpis: {
+      propertyCount: properties.length,
+      totalUnits: unitTotals.totalUnits,
+      occupiedUnits: unitTotals.occupiedUnits,
+      occupancyRate: unitTotals.totalUnits > 0 ? Math.round(unitTotals.occupiedUnits / unitTotals.totalUnits * 100) : 0,
+      managedRentRoll: Math.round(unitTotals.rentRoll * 100) / 100,
+      decBilled: Math.round(mtdFin.billed * 100) / 100,
+      decCollected: Math.round(mtdFin.collected * 100) / 100,
+      collectionRate: mtdFin.billed > 0 ? Math.round(mtdFin.collected / mtdFin.billed * 100) : 0,
+      arrearsTotal: Math.round(arrearsRow.arrears * 100) / 100,
+      overdueCount: arrearsRow.overdue_count,
+      grossMonthlyCommission: grossComm,
+      agentPayout,
+      agencyRetained,
+      targetAttainmentPct: target > 0 ? Math.round(grossComm / target * 100) : 0
+    },
+    pipeline,
+    properties,
+    recentViewings,
+    recentWorkLogs
+  });
+});
 
 // server/routes/marketing.ts
 import { Router as Router12 } from "express";
