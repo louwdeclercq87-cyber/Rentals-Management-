@@ -72,6 +72,187 @@ propertiesRouter.get('/', (req: AuthedRequest, res) => {
   res.json({ properties: enriched });
 });
 
+// Comprehensive 360° Property Management Dossier
+propertiesRouter.get('/:id/360', requireRole('agent'), (req: AuthedRequest, res) => {
+  const propId = Number(req.params.id);
+  const user = req.currentUser!;
+  const db = getDb();
+
+  const property = db.prepare(`
+    SELECT p.*,
+           ld.name AS landlord_name, ld.entity_name AS landlord_entity, ld.email AS landlord_email,
+           ld.phone AS landlord_phone, ld.bank_name AS landlord_bank, ld.bank_account_masked AS landlord_account,
+           ld.maintenance_auto_approve_limit AS landlord_auto_approve_limit,
+           ag.name AS assigned_agent_name, ag.branch AS assigned_agent_branch, ag.email AS assigned_agent_email
+    FROM properties p
+    JOIN users ld ON ld.id = p.landlord_id
+    LEFT JOIN users ag ON ag.id = p.assigned_agent_id
+    WHERE p.id = ?
+  `).get(propId) as Record<string, unknown> | undefined;
+
+  if (!property) {
+    res.status(404).json({ error: 'Property not found' });
+    return;
+  }
+
+  if (user.role === 'agent' && Number(property.assigned_agent_id) !== user.id) {
+    res.status(403).json({ error: 'You do not manage this property' });
+    return;
+  }
+
+  const units = db.prepare(`
+    SELECT un.*,
+           l.id AS active_lease_id, l.lease_code, l.monthly_rent AS lease_rent,
+           l.start_date AS lease_start_date, l.end_date AS lease_end_date, l.status AS lease_status,
+           t.name AS tenant_name, t.email AS tenant_email, t.phone AS tenant_phone
+    FROM units un
+    LEFT JOIN leases l ON l.unit_id = un.id AND l.status != 'Ended'
+    LEFT JOIN users t ON t.id = l.tenant_id
+    WHERE un.property_id = ?
+    ORDER BY un.unit_number ASC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const leases = db.prepare(`
+    SELECT l.*, un.unit_number, un.unit_type,
+           t.name AS tenant_name, t.email AS tenant_email, t.phone AS tenant_phone
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN users t ON t.id = l.tenant_id
+    WHERE un.property_id = ?
+    ORDER BY CASE WHEN l.status != 'Ended' THEN 1 ELSE 2 END, l.end_date ASC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const invoices = db.prepare(`
+    SELECT i.*, l.lease_code, un.unit_number, t.name AS tenant_name
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    JOIN users t ON t.id = i.tenant_id
+    WHERE un.property_id = ?
+    ORDER BY i.billing_period DESC, i.id DESC
+    LIMIT 25
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const maintenance = db.prepare(`
+    SELECT mt.*, un.unit_number, t.name AS tenant_name,
+           c.company_name AS contractor_name, c.trade AS contractor_trade
+    FROM maintenance_tickets mt
+    JOIN units un ON un.id = mt.unit_id
+    LEFT JOIN users t ON t.id = mt.tenant_id
+    LEFT JOIN contractors c ON c.id = mt.contractor_id
+    WHERE un.property_id = ?
+    ORDER BY CASE WHEN mt.status != 'Completed' THEN 1 ELSE 2 END, mt.created_at DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const inspections = db.prepare(`
+    SELECT i.*, un.unit_number, l.lease_code, t.name AS tenant_name
+    FROM inspections i
+    JOIN units un ON un.id = i.unit_id
+    LEFT JOIN leases l ON l.id = i.lease_id
+    LEFT JOIN users t ON t.id = l.tenant_id
+    WHERE un.property_id = ?
+    ORDER BY i.scheduled_date DESC, i.id DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const applications = db.prepare(`
+    SELECT a.*, un.unit_number, un.market_rent
+    FROM applications a
+    JOIN units un ON un.id = a.unit_id
+    WHERE un.property_id = ?
+    ORDER BY a.created_at DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const viewings = db.prepare(`
+    SELECT pv.*, un.unit_number,
+           COALESCE(ld.full_name, pv.prospect_name) AS prospect_name,
+           COALESCE(ld.phone, pv.prospect_phone) AS prospect_phone
+    FROM property_viewings pv
+    LEFT JOIN leads ld ON ld.id = pv.lead_id
+    LEFT JOIN units un ON un.id = pv.unit_id
+    WHERE pv.property_id = ?
+    ORDER BY pv.viewing_date DESC
+    LIMIT 20
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const shareLinks = db.prepare(`
+    SELECT sl.*, un.unit_number
+    FROM property_share_links sl
+    LEFT JOIN units un ON un.id = sl.unit_id
+    WHERE sl.property_id = ?
+    ORDER BY sl.created_at DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const workLogs = db.prepare(`
+    SELECT w.*, un.unit_number
+    FROM agent_work_logs w
+    LEFT JOIN units un ON un.id = w.unit_id
+    WHERE w.property_id = ?
+    ORDER BY w.work_date DESC, w.id DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  const documents = db.prepare(`
+    SELECT d.*, l.lease_code
+    FROM documents d
+    LEFT JOIN leases l ON l.id = d.lease_id
+    WHERE d.property_id = ?
+    ORDER BY d.uploaded_at DESC
+  `).all(propId) as Array<Record<string, unknown>>;
+
+  // KPI calculations
+  const totalUnits = units.length;
+  const occupiedUnits = units.filter((u) => u.status === 'Occupied').length;
+  const vacantUnits = totalUnits - occupiedUnits;
+  const activeLeases = leases.filter((l) => l.status !== 'Ended');
+  const monthlyRentRoll = Math.round(activeLeases.reduce((s, l) => s + Number(l.monthly_rent || 0), 0) * 100) / 100;
+  const potentialMarketRent = Math.round(units.reduce((s, u) => s + Number(u.market_rent || 0), 0) * 100) / 100;
+  const decInvoices = invoices.filter((i) => String(i.billing_period) === '2026-12');
+  const decBilled = Math.round(decInvoices.reduce((s, i) => s + Number(i.total_amount || 0), 0) * 100) / 100;
+  const decCollected = Math.round(decInvoices.reduce((s, i) => s + Number(i.amount_paid || 0), 0) * 100) / 100;
+  const totalArrears = Math.round(
+    invoices
+      .filter((i) => (i.status === 'Overdue' || i.status === 'Partially Paid') && Number(i.total_amount) - Number(i.amount_paid) > 0)
+      .reduce((s, i) => s + (Number(i.total_amount || 0) - Number(i.amount_paid || 0)), 0) * 100
+  ) / 100;
+  const trustDepositsPrincipal = Math.round(activeLeases.reduce((s, l) => s + Number(l.deposit_principal || 0), 0) * 100) / 100;
+  const trustDepositsInterest = Math.round(activeLeases.reduce((s, l) => s + Number(l.deposit_interest_accrued || 0), 0) * 100) / 100;
+  const monthlyCommission = Math.round(monthlyRentRoll * (Number(property.commission_pct || 8) / 100) * 100) / 100;
+
+  res.json({
+    property,
+    kpis: {
+      totalUnits,
+      occupiedUnits,
+      vacantUnits,
+      occupancyRate: totalUnits > 0 ? Math.round((occupiedUnits / totalUnits) * 100) : 0,
+      monthlyRentRoll,
+      potentialMarketRent,
+      decBilled,
+      decCollected,
+      collectionRate: decBilled > 0 ? Math.round((decCollected / decBilled) * 100) : 0,
+      totalArrears,
+      trustDepositsPrincipal,
+      trustDepositsInterest,
+      monthlyCommission,
+      openTicketsCount: maintenance.filter((m) => m.status !== 'Completed').length,
+      activeAppsCount: applications.filter((a) => a.stage !== 'Onboarded' && a.stage !== 'Declined').length,
+      upcomingViewingsCount: viewings.filter((v) => v.status === 'Scheduled').length,
+      workLogsCount: workLogs.length,
+    },
+    units,
+    leases,
+    invoices,
+    maintenance,
+    inspections,
+    pipeline: {
+      applications,
+      viewings,
+      shareLinks,
+    },
+    workLogs,
+    documents,
+  });
+});
+
 propertiesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
   const {
     landlord_id, name, category, street_address, suburb, city, province,

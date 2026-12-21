@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Building2, Plus, MapPin, BedDouble, Car, Maximize2, Search, Share2 } from 'lucide-react';
+import { Plus, MapPin, Search, Share2 } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
-import { StatusBadge, Modal, SlideOverDrawer } from '../../components/ui.tsx';
+import { StatusBadge, Modal } from '../../components/ui.tsx';
 import { SendPropertyLinkModal } from '../../components/SendPropertyLinkModal.tsx';
+import { Property360Drawer } from '../../components/Property360Drawer.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { Property, User } from '../../types.ts';
 
@@ -225,75 +226,14 @@ export function PropertiesView() {
         })}
       </div>
 
-      {/* 360 Property Slide-Over Drawer */}
-      <SlideOverDrawer
-        open={Boolean(selectedProp)}
+      {/* 360 Property Slide-Over Drawer (In-Depth 6-Tab Hub) */}
+      <Property360Drawer
+        propertyId={selectedProp ? selectedProp.id : null}
         onClose={() => setSelectedProp(null)}
-        title={selectedProp?.name || ''}
-        subtitle={selectedProp ? `${selectedProp.street_address}, ${selectedProp.suburb}, ${selectedProp.city}` : ''}
-      >
-        {selectedProp && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-              <div>
-                <p className="text-slate-500">Landlord / Entity</p>
-                <p className="font-bold text-slate-900 mt-0.5">{selectedProp.landlord_entity || selectedProp.landlord_name}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Municipal Account Ref</p>
-                <p className="font-mono font-bold text-slate-900 mt-0.5">{selectedProp.municipal_account_ref || 'N/A'}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Body Corporate / HOA</p>
-                <p className="font-bold text-slate-900 mt-0.5">{selectedProp.body_corporate_name || 'Freehold'}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">Access & Key Notes</p>
-                <p className="text-slate-700 mt-0.5">{selectedProp.access_notes || 'No access notes'}</p>
-              </div>
-            </div>
-
-            {/* Units Section */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-emerald-600" /> Units ({selectedProp.units.length})
-                </h4>
-                <button
-                  onClick={() => setShowAddUnit(true)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
-                >
-                  + Add Unit
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {selectedProp.units.map((u) => (
-                  <div key={u.id} className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900">{u.unit_number}</span>
-                        <StatusBadge value={u.status} />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
-                        <span className="flex items-center gap-1"><BedDouble className="w-3.5 h-3.5" /> {u.bedrooms} Bed / {u.bathrooms} Bath</span>
-                        <span className="flex items-center gap-1"><Car className="w-3.5 h-3.5" /> {u.parking_bays} Bays</span>
-                        <span className="flex items-center gap-1"><Maximize2 className="w-3.5 h-3.5" /> {u.size_sqm} m²</span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-1">
-                        Electricity: {u.electricity_type} • Water: {u.water_type}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-extrabold text-slate-900 tabular-nums">{formatZAR(u.market_rent)}/mo</p>
-                      <p className="text-[11px] text-slate-500">Deposit: {formatZAR(u.deposit_required)}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </SlideOverDrawer>
+        onAddUnit={() => setShowAddUnit(true)}
+        onSendLink={(propId) => setSharePropId(propId)}
+        onPropertyUpdated={loadData}
+      />
 
       {/* Add Property Modal */}
       <Modal open={showAddProp} onClose={() => setShowAddProp(false)} title="Add Managed Property">
