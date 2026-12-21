@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Building2, LayoutDashboard, Home, UserPlus, FileText, Wallet, Wrench,
   ClipboardCheck, Users, MessageSquare, LogOut, RotateCcw, Menu, X, ChevronDown, Eye, CalendarDays,
-  Landmark, Settings, Briefcase, Megaphone, Search, ArrowLeft, ShieldCheck,
+  Landmark, Settings, Briefcase, Megaphone, Search, ArrowLeft, ShieldCheck, Bell, CheckCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 
@@ -27,6 +27,27 @@ export function Layout({
   const [resetting, setResetting] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const seenKey = user ? `proppulse_seen_badges_${user.id}` : '';
+  const [seenBadges, setSeenBadges] = useState<Record<string, number>>(() => {
+    if (!user) return {};
+    try {
+      const raw = sessionStorage.getItem(`proppulse_seen_badges_${user.id}`);
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (!seenKey) return;
+    try {
+      sessionStorage.setItem(seenKey, JSON.stringify(seenBadges));
+    } catch {
+      // ignore storage errors
+    }
+  }, [seenKey, seenBadges]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -36,6 +57,7 @@ export function Layout({
         setQuickQuery('');
       } else if (e.key === 'Escape') {
         setQuickOpen(false);
+        setNotifOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -121,10 +143,57 @@ export function Layout({
           { id: 'comms', label: 'Messages & Documents', icon: <MessageSquare className="w-4 h-4" />, badge: badges.unreadMessages },
         ];
 
+  function getUnreadBadgeCount(item: NavItem): number {
+    const total = item.badge || 0;
+    const seen = seenBadges[item.id] || 0;
+    return Math.max(0, total - seen);
+  }
+
+  function dismissBadge(itemId: string, currentCount?: number) {
+    const count = currentCount ?? navItems.find((n) => n.id === itemId)?.badge ?? 0;
+    if (count > 0) {
+      setSeenBadges((prev) => ({ ...prev, [itemId]: Math.max(prev[itemId] || 0, count) }));
+    }
+  }
+
+  function handleNavClick(itemId: string) {
+    dismissBadge(itemId);
+    onNavigate(itemId);
+    setMobileOpen(false);
+    setNotifOpen(false);
+  }
+
+  // Also clear badge automatically if user navigates to a section via dashboard card
+  useEffect(() => {
+    if (activeView === 'dashboard') return;
+    const target = navItems.find((n) => n.id === activeView);
+    if (target && (target.badge || 0) > (seenBadges[activeView] || 0)) {
+      setSeenBadges((prev) => ({ ...prev, [activeView]: target.badge || 0 }));
+    }
+  }, [activeView, badges]);
+
+  const activeNotifications = navItems
+    .map((item) => ({ item, count: getUnreadBadgeCount(item) }))
+    .filter((entry) => entry.count > 0);
+  const totalUnreadNotifications = activeNotifications.reduce((s, e) => s + e.count, 0);
+
+  function markAllNotificationsRead() {
+    const next: Record<string, number> = { ...seenBadges };
+    for (const item of navItems) {
+      if (item.badge && item.badge > 0) {
+        next[item.id] = item.badge;
+      }
+    }
+    setSeenBadges(next);
+    setNotifOpen(false);
+  }
+
   async function handleReset() {
     if (!confirm('Reset all demo data back to the initial seeded South African portfolio?')) return;
     setResetting(true);
     try {
+      setSeenBadges({});
+      if (seenKey) sessionStorage.removeItem(seenKey);
       await resetDemoData();
       onNavigate('dashboard');
     } finally {
@@ -160,13 +229,11 @@ export function Layout({
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const active = activeView === item.id;
+            const unreadCount = getUnreadBadgeCount(item);
             return (
               <button
                 key={item.id}
-                onClick={() => {
-                  onNavigate(item.id);
-                  setMobileOpen(false);
-                }}
+                onClick={() => handleNavClick(item.id)}
                 className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
                   active ? roleTheme.activeNav : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                 }`}
@@ -175,13 +242,12 @@ export function Layout({
                   {item.icon}
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.badge !== undefined && item.badge > 0 && (
+                {unreadCount > 0 && (
                   <span
-                    className={`px-2 py-0.5 text-[11px] font-bold rounded-full ${
-                      active ? 'bg-white/25 text-white' : 'bg-rose-500 text-white'
-                    }`}
+                    className="px-2 py-0.5 text-[11px] font-extrabold rounded-full bg-rose-500 text-white shadow-xs"
+                    title={`${unreadCount} unread notification(s) — click to view`}
                   >
-                    {item.badge}
+                    {unreadCount}
                   </span>
                 )}
               </button>
@@ -282,8 +348,80 @@ export function Layout({
             </div>
           </div>
 
-          {/* Role-Locked Top Controls (No Cross-Role Switcher for Agents, Landlords, or Tenants) */}
+          {/* Role-Locked Top Controls + Dismissible Red Notifications Bell */}
           <div className="flex items-center gap-3">
+            {/* Notification Bell with Red Counter */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Notifications"
+                className="relative p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {totalUnreadNotifications > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs">
+                    {totalUnreadNotifications}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+                    <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      Notifications
+                      {totalUnreadNotifications > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold">
+                          {totalUnreadNotifications}
+                        </span>
+                      )}
+                    </span>
+                    {totalUnreadNotifications > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllNotificationsRead}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline inline-flex items-center gap-1"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" /> Clear all
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {activeNotifications.length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-500">
+                        All caught up — no unread notifications.
+                      </div>
+                    ) : (
+                      activeNotifications.map(({ item, count }) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleNavClick(item.id)}
+                          className="w-full px-4 py-3 hover:bg-slate-50 flex items-center justify-between gap-3 text-left transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                              {item.icon}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 truncate">{item.label}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {count} item{count === 1 ? '' : 's'} needing attention — click to open
+                              </p>
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold shrink-0">
+                            {count}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -349,7 +487,7 @@ export function Layout({
                   <button
                     key={n.id}
                     onClick={() => {
-                      onNavigate(n.id);
+                      handleNavClick(n.id);
                       setQuickOpen(false);
                     }}
                     className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 flex items-center justify-between text-left font-semibold text-slate-800"

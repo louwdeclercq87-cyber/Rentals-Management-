@@ -122,13 +122,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [switchPersona, showToast]);
 
   const logout = useCallback(() => {
+    if (user) {
+      sessionStorage.removeItem(`proppulse_seen_badges_${user.id}`);
+    }
     sessionStorage.removeItem('proppulse_agency_supervisor');
     setAgencySupervisor(null);
     setActiveUserId(null);
     localStorage.removeItem('proppulse_user_id');
     setUser(null);
     setBadges(EMPTY_BADGES);
-  }, []);
+  }, [user]);
 
   const resetDemoData = useCallback(async () => {
     await apiFetch('/api/auth/reset-demo', { method: 'POST' });
