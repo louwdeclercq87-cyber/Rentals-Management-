@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Building2, LayoutDashboard, Home, UserPlus, FileText, Wallet, Wrench,
   ClipboardCheck, Users, MessageSquare, LogOut, RotateCcw, Menu, X, ChevronDown, Eye, CalendarDays,
-  Landmark, Settings, Briefcase, Megaphone, Search,
+  Landmark, Settings, Briefcase, Megaphone, Search, ArrowLeft, ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 
@@ -22,7 +22,7 @@ export function Layout({
   onNavigate: (view: string) => void;
   children: React.ReactNode;
 }) {
-  const { user, personas, badges, switchPersona, logout, resetDemoData } = useAuth();
+  const { user, personas, badges, agencySupervisor, inspectAgent, returnToAgency, logout, resetDemoData } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -224,6 +224,48 @@ export function Layout({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
+        {/* Agency Principal Oversight Banner — ONLY visible when Principal drilled down into an Agent */}
+        {agencySupervisor && user.role === 'agent' && (
+          <div className="bg-violet-950 text-violet-50 border-b border-violet-800 px-4 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs no-print">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-violet-300 shrink-0" />
+              <span>
+                <strong>Agency Principal Oversight ({agencySupervisor.name}):</strong> Viewing <strong>{user.name}</strong>’s Agent Dashboard
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <select
+                  aria-label="Inspect another agent"
+                  value={user.id}
+                  onChange={async (e) => {
+                    await inspectAgent(Number(e.target.value));
+                    onNavigate('dashboard');
+                  }}
+                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-violet-900 hover:bg-violet-800 border border-violet-700 text-xs font-bold text-white cursor-pointer"
+                >
+                  {personas.filter((p) => p.role === 'agent').map((a) => (
+                    <option key={a.id} value={a.id}>
+                      Agent: {a.name} ({a.property_count} props)
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-violet-300 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await returnToAgency();
+                  onNavigate('dashboard');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white text-violet-950 hover:bg-violet-100 font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Return to Agency Dashboard
+              </button>
+            </div>
+          </div>
+        )}
+
         <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 lg:px-8 py-3 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3">
             <button
@@ -240,7 +282,7 @@ export function Layout({
             </div>
           </div>
 
-          {/* Instant Portal Persona Switcher + Quick Jump */}
+          {/* Role-Locked Top Controls (No Cross-Role Switcher for Agents, Landlords, or Tenants) */}
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -254,52 +296,22 @@ export function Layout({
               <span>Quick jump...</span>
               <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white border border-slate-200 rounded text-slate-500">Ctrl K</kbd>
             </button>
-            <div className="relative flex items-center">
-              <label htmlFor="persona-switcher" className="text-xs font-semibold text-slate-500 mr-2 hidden md:inline">
-                Switch Portal View:
-              </label>
-              <div className="relative">
-                <select
-                  id="persona-switcher"
-                  value={user.id}
-                  onChange={async (e) => {
-                    await switchPersona(Number(e.target.value));
-                    onNavigate('dashboard');
-                  }}
-                  className="appearance-none pl-3.5 pr-9 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-xs font-bold text-slate-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <optgroup label="Agency Principal / Director">
-                    {personas.filter((p) => p.role === 'agency').map((p) => (
-                      <option key={p.id} value={p.id}>
-                        Agency: {p.name} (Principal Director)
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Managing Agents">
-                    {personas.filter((p) => p.role === 'agent').map((p) => (
-                      <option key={p.id} value={p.id}>
-                        Agent: {p.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Landlords (Owners)">
-                    {personas.filter((p) => p.role === 'landlord').map((p) => (
-                      <option key={p.id} value={p.id}>
-                        Landlord: {p.name} ({p.entity_name})
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Tenants">
-                    {personas.filter((p) => p.role === 'tenant').map((p) => (
-                      <option key={p.id} value={p.id}>
-                        Tenant: {p.name} {p.active_unit_label ? `— ${p.active_unit_label}` : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs">
+              <span className={`w-2 h-2 rounded-full ${roleTheme.accentDot}`} />
+              <span className="font-bold text-slate-800">{user.name}</span>
+              <span className="text-slate-400">•</span>
+              <span className="text-slate-600 font-semibold capitalize">
+                {user.role === 'agency' ? 'Agency Principal' : user.role}
+              </span>
             </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
           </div>
         </header>
 
@@ -324,13 +336,13 @@ export function Layout({
                 autoFocus
                 value={quickQuery}
                 onChange={(e) => setQuickQuery(e.target.value)}
-                placeholder="Jump to module or switch portal persona..."
+                placeholder={user.role === 'agency' ? 'Jump to module or open an agent dashboard...' : 'Jump to a section in your portal...'}
                 className="flex-1 text-sm text-slate-900 focus:outline-none"
               />
               <button onClick={() => setQuickOpen(false)} className="text-xs text-slate-400 hover:text-slate-700 font-semibold">ESC</button>
             </div>
             <div className="max-h-80 overflow-y-auto p-2 space-y-1 text-xs">
-              <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Modules</p>
+              <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Your Portal Sections</p>
               {navItems
                 .filter((n) => n.label.toLowerCase().includes(quickQuery.toLowerCase()))
                 .map((n) => (
@@ -346,24 +358,27 @@ export function Layout({
                     {activeView === n.id && <span className="text-[10px] text-emerald-700 font-bold">Current</span>}
                   </button>
                 ))}
-              <p className="px-2.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Switch Portal Persona</p>
-              {personas
-                .filter((p) => `${p.name} ${p.role} ${p.entity_name}`.toLowerCase().includes(quickQuery.toLowerCase()))
-                .slice(0, 8)
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={async () => {
-                      await switchPersona(p.id);
-                      onNavigate('dashboard');
-                      setQuickOpen(false);
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 flex items-center justify-between text-left"
-                  >
-                    <span className="font-semibold text-slate-800">{p.name} <span className="text-slate-400 font-normal">({p.entity_name || p.active_unit_label || p.email})</span></span>
-                    <span className="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">{p.role}</span>
-                  </button>
-                ))}
+              {(user.role === 'agency' || agencySupervisor) && (
+                <>
+                  <p className="px-2.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-violet-500">Agency Agents (Open Agent Dashboard)</p>
+                  {personas
+                    .filter((p) => p.role === 'agent' && `${p.name} ${p.entity_name}`.toLowerCase().includes(quickQuery.toLowerCase()))
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={async () => {
+                          await inspectAgent(p.id);
+                          onNavigate('dashboard');
+                          setQuickOpen(false);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-violet-50 flex items-center justify-between text-left"
+                      >
+                        <span className="font-semibold text-slate-800">{p.name} <span className="text-slate-400 font-normal">({p.property_count} props)</span></span>
+                        <span className="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-violet-100 text-violet-700">Agent</span>
+                      </button>
+                    ))}
+                </>
+              )}
             </div>
           </div>
         </div>

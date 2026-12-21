@@ -13,8 +13,11 @@ interface AuthContextValue {
   personas: PersonaSummary[];
   badges: PortalBadges;
   loading: boolean;
+  agencySupervisor: { id: number; name: string } | null;
   login: (email: string, password: string) => Promise<void>;
   switchPersona: (userId: number) => Promise<void>;
+  inspectAgent: (agentId: number) => Promise<void>;
+  returnToAgency: () => Promise<void>;
   logout: () => void;
   refreshBadges: () => Promise<void>;
   resetDemoData: () => Promise<void>;
@@ -37,6 +40,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [badges, setBadges] = useState<PortalBadges>(EMPTY_BADGES);
   const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [agencySupervisor, setAgencySupervisor] = useState<{ id: number; name: string } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('proppulse_agency_supervisor');
+      return raw ? (JSON.parse(raw) as { id: number; name: string }) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const showToast = useCallback((message: string, variant: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -63,12 +74,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const switchPersona = useCallback(async (userId: number) => {
+    sessionStorage.removeItem('proppulse_agency_supervisor');
+    setAgencySupervisor(null);
     setActiveUserId(userId);
     localStorage.setItem('proppulse_user_id', String(userId));
     const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
     setUser(res.user);
     setBadges(res.badges);
   }, []);
+
+  const inspectAgent = useCallback(async (agentId: number) => {
+    const supervisor =
+      user && user.role === 'agency'
+        ? { id: user.id, name: user.name }
+        : agencySupervisor;
+    if (!supervisor) return;
+    sessionStorage.setItem('proppulse_agency_supervisor', JSON.stringify(supervisor));
+    setAgencySupervisor(supervisor);
+    setActiveUserId(agentId);
+    localStorage.setItem('proppulse_user_id', String(agentId));
+    const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
+    setUser(res.user);
+    setBadges(res.badges);
+    showToast(`Opened ${res.user.name}'s Agent Dashboard (Agency Oversight)`, 'info');
+  }, [user, agencySupervisor, showToast]);
+
+  const returnToAgency = useCallback(async () => {
+    if (!agencySupervisor) return;
+    const agencyId = agencySupervisor.id;
+    sessionStorage.removeItem('proppulse_agency_supervisor');
+    setAgencySupervisor(null);
+    setActiveUserId(agencyId);
+    localStorage.setItem('proppulse_user_id', String(agencyId));
+    const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
+    setUser(res.user);
+    setBadges(res.badges);
+    showToast('Returned to Agency Principal Dashboard', 'info');
+  }, [agencySupervisor, showToast]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiFetch<{ user: User }>('/api/auth/login', {
@@ -80,6 +122,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [switchPersona, showToast]);
 
   const logout = useCallback(() => {
+    sessionStorage.removeItem('proppulse_agency_supervisor');
+    setAgencySupervisor(null);
     setActiveUserId(null);
     localStorage.removeItem('proppulse_user_id');
     setUser(null);
@@ -99,7 +143,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await loadPersonas();
         const savedId = localStorage.getItem('proppulse_user_id');
         if (savedId) {
-          await switchPersona(Number(savedId));
+          setActiveUserId(Number(savedId));
+          const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
+          setUser(res.user);
+          setBadges(res.badges);
         }
       } catch {
         localStorage.removeItem('proppulse_user_id');
@@ -116,8 +163,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         personas,
         badges,
         loading,
+        agencySupervisor,
         login,
         switchPersona,
+        inspectAgent,
+        returnToAgency,
         logout,
         refreshBadges,
         resetDemoData,

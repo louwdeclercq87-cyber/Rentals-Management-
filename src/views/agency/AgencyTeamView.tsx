@@ -1,12 +1,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { UserPlus, Briefcase, Building2, Edit3, ShieldCheck } from 'lucide-react';
+import { UserPlus, Briefcase, Building2, Edit3, ShieldCheck, ArrowUpRight } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { Modal, StatusBadge } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { AgencyOverviewData, AgencyAgentMetric } from '../../types.ts';
 
 export function AgencyTeamView() {
-  const { showToast } = useAuth();
+  const { showToast, inspectAgent } = useAuth();
   const [data, setData] = useState<AgencyOverviewData | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgencyAgentMetric | null>(null);
@@ -158,11 +158,20 @@ export function AgencyTeamView() {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                <span className="flex items-center gap-1 font-mono text-slate-600">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> {a.ffc_number}
-                </span>
-                <StatusBadge value={ffcSoon ? `FFC Exp ${formatDateSA(a.ffc_expiry_date)}` : `FFC Valid ${formatDateSA(a.ffc_expiry_date)}`} />
+              <div className="pt-3 border-t border-slate-100 space-y-2.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1 font-mono text-slate-600">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> {a.ffc_number}
+                  </span>
+                  <StatusBadge value={ffcSoon ? `FFC Exp ${formatDateSA(a.ffc_expiry_date)}` : `FFC Valid ${formatDateSA(a.ffc_expiry_date)}`} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => inspectAgent(a.id)}
+                  className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
+                >
+                  Open {a.name.split(' ')[0]}’s Agent Dashboard <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           );
