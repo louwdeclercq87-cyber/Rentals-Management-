@@ -3,6 +3,7 @@ import { UserPlus, ShieldCheck, Building, Phone, Mail, Search } from 'lucide-rea
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, TabBar, Modal } from '../../components/ui.tsx';
 import { LandlordVerificationQueue } from '../../components/LandlordVerificationQueue.tsx';
+import { TenantVerificationQueue } from '../../components/TenantVerificationQueue.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { User } from '../../types.ts';
 
@@ -154,7 +155,9 @@ export function PeopleDirectoryView() {
           </div>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div className="space-y-5">
+          <TenantVerificationQueue />
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase text-slate-500">
@@ -203,6 +206,7 @@ export function PeopleDirectoryView() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

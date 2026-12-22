@@ -227,7 +227,7 @@ export function LoginScreen() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-sm font-bold text-white truncate">{p.name}</p>
-                        {p.role === 'landlord' && (
+                        {(p.role === 'landlord' || p.role === 'tenant') && (
                           Boolean(p.onboarding_verified) ? (
                             <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 whitespace-nowrap">
                               All Forms Verified ✓

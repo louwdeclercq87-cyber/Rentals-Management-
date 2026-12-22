@@ -43,6 +43,7 @@ export interface PortalBadges {
   activeLeads?: number;
   upcomingViewings?: number;
   pendingLandlordVerifications?: number;
+  pendingTenantVerifications?: number;
 }
 
 export interface Unit {

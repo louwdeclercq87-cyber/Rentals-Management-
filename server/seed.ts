@@ -589,6 +589,7 @@ export function seedDatabase(db: DatabaseSync): void {
   seedFormsDatabases(db);
   balanceAgentPropertyAssignments(db);
   seedVerifiedDemoLandlord(db);
+  seedVerifiedDemoTenant(db);
 }
 
 export function seedAgencyPortal(db: DatabaseSync): void {
@@ -1406,5 +1407,74 @@ export function seedVerifiedDemoLandlord(db: DatabaseSync): void {
 
   for (const f of verifiedForms) {
     insertForm.run(sophia.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
+  }
+}
+
+export function seedVerifiedDemoTenant(db: DatabaseSync): void {
+  const liam = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'liam.oconnor@atlanticdev.co.za'").get() as { id: number } | undefined;
+  if (!liam) return;
+
+  const agentRow = db.prepare(`
+    SELECT ag.id, ag.name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+    WHERE l.tenant_id = ?
+    ORDER BY l.id DESC
+    LIMIT 1
+  `).get(liam.id) as { id: number; name: string } | undefined
+    || (db.prepare("SELECT id, name FROM users WHERE role = 'agent' ORDER BY id ASC LIMIT 1").get() as { id: number; name: string } | undefined);
+
+  const agentId = agentRow?.id ?? null;
+  const agentName = agentRow?.name ?? 'Annelize van der Merwe';
+
+  const verifiedForms = [
+    {
+      form_key: 'fica_id_passport',
+      form_title: 'Certified South African ID / Passport (FICA)',
+      description: 'Certified copy of your SA ID or valid passport & residency permit for FICA tenant verification.',
+      file_name: 'FICA_ID_LiamOConnor_Certified.pdf',
+      reference_note: 'Certified copy verified against original ID during viewing.',
+    },
+    {
+      form_key: 'proof_of_income',
+      form_title: 'Latest 3 Months Payslips & Employment Letter',
+      description: 'Most recent 3 months payslips and employer confirmation letter verifying monthly net income.',
+      file_name: 'AtlanticDev_Payslips_Sep_Nov2026_Liam.pdf',
+      reference_note: 'Income ratio 3.4x monthly rent confirmed by HR.',
+    },
+    {
+      form_key: 'bank_statements',
+      form_title: '3 Months Bank-Stamped Statements',
+      description: 'Official bank-stamped statements (< 3 months old) confirming salary deposits and affordability.',
+      file_name: 'FNB_3Month_BankStatements_LiamOConnor.pdf',
+      reference_note: 'Bank-stamped statements verified with zero returned debit orders.',
+    },
+    {
+      form_key: 'signed_lease_agreement',
+      form_title: 'Signed Residential Lease & House Rules',
+      description: 'Countersigned residential lease agreement, deposit schedule, and body corporate / estate conduct rules.',
+      file_name: 'Signed_Residential_Lease_Bayview_A204.pdf',
+      reference_note: 'Countersigned lease and conduct rules filed.',
+    },
+    {
+      form_key: 'popia_credit_consent',
+      form_title: 'TPN Credit Check & POPIA Consent Form',
+      description: 'Signed authorization for TPN credit/rental bureau vetting and POPIA personal data processing.',
+      file_name: 'TPN_Credit_and_POPIA_Consent_Liam.pdf',
+      reference_note: 'TPN score 89/100 (Good Standing) & POPIA consent signed.',
+    },
+  ];
+
+  const insertForm = db.prepare(`
+    INSERT OR IGNORE INTO tenant_onboarding_forms (
+      tenant_id, assigned_agent_id, form_key, form_title, description, status,
+      file_name, reference_note, submitted_at, verified_by_name, verified_at
+    ) VALUES (?, ?, ?, ?, ?, 'Verified', ?, ?, '2026-11-20 10:00:00', ?, '2026-11-20 14:30:00')
+  `);
+
+  for (const f of verifiedForms) {
+    insertForm.run(liam.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
   }
 }

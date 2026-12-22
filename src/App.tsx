@@ -5,6 +5,7 @@ import { LoginScreen } from './components/LoginScreen.tsx';
 import { Layout } from './components/Layout.tsx';
 import { SharedPropertyGateView } from './views/public/SharedPropertyGateView.tsx';
 import { LandlordOnboardingGate } from './views/landlord/LandlordOnboardingGate.tsx';
+import { TenantOnboardingGate } from './views/tenant/TenantOnboardingGate.tsx';
 
 // Agency Principal Views
 import { AgencyDashboard } from './views/agency/AgencyDashboard.tsx';
@@ -49,6 +50,7 @@ export function App() {
     return params.get('invite');
   });
   const [landlordGateState, setLandlordGateState] = useState<'idle' | 'checking' | 'locked' | 'unlocked'>('idle');
+  const [tenantGateState, setTenantGateState] = useState<'idle' | 'checking' | 'locked' | 'unlocked'>('idle');
 
   useEffect(() => {
     setActiveView('dashboard');
@@ -69,6 +71,27 @@ export function App() {
       })
       .catch(() => {
         if (!cancelled) setLandlordGateState('locked');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'tenant') {
+      setTenantGateState('idle');
+      return;
+    }
+    let cancelled = false;
+    setTenantGateState('checking');
+    apiFetch<{ summary: { dashboardUnlocked: boolean } }>('/api/tenant-onboarding/me')
+      .then((res) => {
+        if (!cancelled) {
+          setTenantGateState(res.summary.dashboardUnlocked ? 'unlocked' : 'locked');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTenantGateState('locked');
       });
     return () => {
       cancelled = true;
@@ -112,6 +135,20 @@ export function App() {
     }
     if (landlordGateState === 'locked') {
       return <LandlordOnboardingGate onUnlocked={() => setLandlordGateState('unlocked')} />;
+    }
+  }
+
+  // Mandatory Tenant Forms & Agent Verification Gate before accessing Tenant Dashboard
+  if (user.role === 'tenant') {
+    if (tenantGateState === 'checking' || tenantGateState === 'idle') {
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm font-medium">
+          Checking tenant verification forms...
+        </div>
+      );
+    }
+    if (tenantGateState === 'locked') {
+      return <TenantOnboardingGate onUnlocked={() => setTenantGateState('unlocked')} />;
     }
   }
 

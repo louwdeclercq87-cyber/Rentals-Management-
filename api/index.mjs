@@ -478,6 +478,23 @@ function createSchema(db) {
       verified_at TEXT NOT NULL DEFAULT '',
       UNIQUE(landlord_id, form_key)
     );
+
+    CREATE TABLE IF NOT EXISTS tenant_onboarding_forms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      form_key TEXT NOT NULL,
+      form_title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      reference_note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Submitted', 'Verified', 'Rejected')),
+      verified_by_name TEXT NOT NULL DEFAULT '',
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT NOT NULL DEFAULT '',
+      verified_at TEXT NOT NULL DEFAULT '',
+      UNIQUE(tenant_id, form_key)
+    );
   `);
 }
 
@@ -1486,6 +1503,7 @@ function seedDatabase(db) {
   seedFormsDatabases(db);
   balanceAgentPropertyAssignments(db);
   seedVerifiedDemoLandlord(db);
+  seedVerifiedDemoTenant(db);
 }
 function seedAgencyPortal(db) {
   const settingsRow = db.prepare("SELECT COUNT(*) AS c FROM agency_settings").get();
@@ -2606,6 +2624,68 @@ function seedVerifiedDemoLandlord(db) {
     insertForm.run(sophia.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
   }
 }
+function seedVerifiedDemoTenant(db) {
+  const liam = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'liam.oconnor@atlanticdev.co.za'").get();
+  if (!liam) return;
+  const agentRow = db.prepare(`
+    SELECT ag.id, ag.name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+    WHERE l.tenant_id = ?
+    ORDER BY l.id DESC
+    LIMIT 1
+  `).get(liam.id) || db.prepare("SELECT id, name FROM users WHERE role = 'agent' ORDER BY id ASC LIMIT 1").get();
+  const agentId = agentRow?.id ?? null;
+  const agentName = agentRow?.name ?? "Annelize van der Merwe";
+  const verifiedForms = [
+    {
+      form_key: "fica_id_passport",
+      form_title: "Certified South African ID / Passport (FICA)",
+      description: "Certified copy of your SA ID or valid passport & residency permit for FICA tenant verification.",
+      file_name: "FICA_ID_LiamOConnor_Certified.pdf",
+      reference_note: "Certified copy verified against original ID during viewing."
+    },
+    {
+      form_key: "proof_of_income",
+      form_title: "Latest 3 Months Payslips & Employment Letter",
+      description: "Most recent 3 months payslips and employer confirmation letter verifying monthly net income.",
+      file_name: "AtlanticDev_Payslips_Sep_Nov2026_Liam.pdf",
+      reference_note: "Income ratio 3.4x monthly rent confirmed by HR."
+    },
+    {
+      form_key: "bank_statements",
+      form_title: "3 Months Bank-Stamped Statements",
+      description: "Official bank-stamped statements (< 3 months old) confirming salary deposits and affordability.",
+      file_name: "FNB_3Month_BankStatements_LiamOConnor.pdf",
+      reference_note: "Bank-stamped statements verified with zero returned debit orders."
+    },
+    {
+      form_key: "signed_lease_agreement",
+      form_title: "Signed Residential Lease & House Rules",
+      description: "Countersigned residential lease agreement, deposit schedule, and body corporate / estate conduct rules.",
+      file_name: "Signed_Residential_Lease_Bayview_A204.pdf",
+      reference_note: "Countersigned lease and conduct rules filed."
+    },
+    {
+      form_key: "popia_credit_consent",
+      form_title: "TPN Credit Check & POPIA Consent Form",
+      description: "Signed authorization for TPN credit/rental bureau vetting and POPIA personal data processing.",
+      file_name: "TPN_Credit_and_POPIA_Consent_Liam.pdf",
+      reference_note: "TPN score 89/100 (Good Standing) & POPIA consent signed."
+    }
+  ];
+  const insertForm = db.prepare(`
+    INSERT OR IGNORE INTO tenant_onboarding_forms (
+      tenant_id, assigned_agent_id, form_key, form_title, description, status,
+      file_name, reference_note, submitted_at, verified_by_name, verified_at
+    ) VALUES (?, ?, ?, ?, ?, 'Verified', ?, ?, '2026-11-20 10:00:00', ?, '2026-11-20 14:30:00')
+  `);
+  for (const f of verifiedForms) {
+    insertForm.run(liam.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
+  }
+}
 
 // server/db.ts
 var DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : process.env.VERCEL ? path.join(os.tmpdir(), "proppulse-data") : path.resolve(process.cwd(), "data");
@@ -2788,6 +2868,7 @@ function initDb() {
     seedFormsDatabases(db);
     balanceAgentPropertyAssignments(db);
     seedVerifiedDemoLandlord(db);
+    seedVerifiedDemoTenant(db);
     migrateViewingApplicationLinks(db);
   }
   return db;
@@ -2796,6 +2877,7 @@ function resetDemoDb() {
   const db = getDb();
   db.exec("PRAGMA foreign_keys = OFF;");
   const tables = [
+    "tenant_onboarding_forms",
     "landlord_onboarding_forms",
     "google_drive_connections",
     "agency_forms",
@@ -2894,6 +2976,11 @@ authRouter.get("/personas", (_req, res) => {
           FROM landlord_onboarding_forms lof
           WHERE lof.landlord_id = u.id
         )
+        WHEN u.role = 'tenant' THEN (
+          SELECT CASE WHEN COUNT(*) >= 5 AND SUM(CASE WHEN status = 'Verified' THEN 1 ELSE 0 END) >= 5 THEN 1 ELSE 0 END
+          FROM tenant_onboarding_forms tof
+          WHERE tof.tenant_id = u.id
+        )
         ELSE 1
       END AS onboarding_verified
     FROM users u
@@ -2950,6 +3037,7 @@ authRouter.get("/me", attachUser, (req, res) => {
   let activeLeads = 0;
   let upcomingViewings = 0;
   let pendingLandlordVerifications = 0;
+  let pendingTenantVerifications = 0;
   if (user.role === "agency") {
     unreadMessages = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0").get().c);
     pendingMaintenanceApprovals = Number(db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get().c);
@@ -3012,6 +3100,10 @@ authRouter.get("/me", attachUser, (req, res) => {
       SELECT COUNT(*) AS c FROM landlord_onboarding_forms
       WHERE assigned_agent_id = ? AND status = 'Submitted'
     `).get(user.id).c);
+    pendingTenantVerifications = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM tenant_onboarding_forms
+      WHERE assigned_agent_id = ? AND status = 'Submitted'
+    `).get(user.id).c);
   } else if (user.role === "landlord") {
     unreadMessages = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0").get(user.id).c);
     pendingMaintenanceApprovals = Number(db.prepare(`
@@ -3045,7 +3137,8 @@ authRouter.get("/me", attachUser, (req, res) => {
       pendingApplications,
       activeLeads,
       upcomingViewings,
-      pendingLandlordVerifications
+      pendingLandlordVerifications,
+      pendingTenantVerifications
     }
   });
 });
@@ -7676,6 +7769,345 @@ landlordOnboardingRouter.post("/landlord/:landlordId/verify-all-submitted", requ
   res.json({ ok: true, verifiedNow: Number(upd.changes), summary });
 });
 
+// server/routes/tenantOnboarding.ts
+import { Router as Router16 } from "express";
+var tenantOnboardingRouter = Router16();
+var REQUIRED_TENANT_FORMS = [
+  {
+    form_key: "fica_id_passport",
+    form_title: "Certified South African ID / Passport (FICA)",
+    description: "Certified copy of your SA ID or valid passport & residency permit for FICA tenant verification."
+  },
+  {
+    form_key: "proof_of_income",
+    form_title: "Latest 3 Months Payslips & Employment Letter",
+    description: "Most recent 3 months payslips and employer confirmation letter verifying monthly net income."
+  },
+  {
+    form_key: "bank_statements",
+    form_title: "3 Months Bank-Stamped Statements",
+    description: "Official bank-stamped statements (< 3 months old) confirming salary deposits and affordability."
+  },
+  {
+    form_key: "signed_lease_agreement",
+    form_title: "Signed Residential Lease & House Rules",
+    description: "Countersigned residential lease agreement, deposit schedule, and body corporate / estate conduct rules."
+  },
+  {
+    form_key: "popia_credit_consent",
+    form_title: "TPN Credit Check & POPIA Consent Form",
+    description: "Signed authorization for TPN credit/rental bureau vetting and POPIA personal data processing."
+  }
+];
+function resolveOriginatingAgentForTenant(tenantId) {
+  const db = getDb();
+  const fromLease = db.prepare(`
+    SELECT ag.id, ag.name, ag.email, ag.phone, ag.branch, p.id AS property_id
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+    WHERE l.tenant_id = ?
+    ORDER BY CASE WHEN l.status != 'Ended' THEN 0 ELSE 1 END, l.id DESC
+    LIMIT 1
+  `).get(tenantId);
+  if (fromLease) return fromLease;
+  const tenantRow = db.prepare("SELECT email FROM users WHERE id = ?").get(tenantId);
+  if (tenantRow?.email) {
+    const fromApp = db.prepare(`
+      SELECT ag.id, ag.name, ag.email, ag.phone, ag.branch, p.id AS property_id
+      FROM applications a
+      JOIN units un ON un.id = a.unit_id
+      JOIN properties p ON p.id = un.property_id
+      JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+      WHERE LOWER(a.applicant_email) = LOWER(?)
+      ORDER BY a.id DESC
+      LIMIT 1
+    `).get(tenantRow.email);
+    if (fromApp) return fromApp;
+  }
+  const fallback = db.prepare(`
+    SELECT id, name, email, phone, branch
+    FROM users
+    WHERE role = 'agent'
+    ORDER BY id ASC
+    LIMIT 1
+  `).get();
+  return fallback ? { ...fallback, property_id: null } : null;
+}
+function ensureTenantForms(tenantId) {
+  const db = getDb();
+  const agent = resolveOriginatingAgentForTenant(tenantId);
+  const agentId = agent?.id ?? null;
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO tenant_onboarding_forms (tenant_id, assigned_agent_id, form_key, form_title, description, status)
+    VALUES (?, ?, ?, ?, ?, 'Pending')
+  `);
+  for (const f of REQUIRED_TENANT_FORMS) {
+    insert.run(tenantId, agentId, f.form_key, f.form_title, f.description);
+  }
+  if (agentId) {
+    db.prepare("UPDATE tenant_onboarding_forms SET assigned_agent_id = ? WHERE tenant_id = ? AND assigned_agent_id IS NULL").run(agentId, tenantId);
+  }
+  return agentId;
+}
+function buildSummary2(forms) {
+  const total = forms.length;
+  const submittedCount = forms.filter((f) => f.status === "Submitted" || f.status === "Verified").length;
+  const verifiedCount = forms.filter((f) => f.status === "Verified").length;
+  const rejectedCount = forms.filter((f) => f.status === "Rejected").length;
+  const pendingCount = forms.filter((f) => f.status === "Pending").length;
+  const allSubmitted = total > 0 && submittedCount >= total;
+  const allVerified = total > 0 && verifiedCount >= total;
+  return {
+    total,
+    submittedCount,
+    verifiedCount,
+    rejectedCount,
+    pendingCount,
+    allSubmitted,
+    allVerified,
+    dashboardUnlocked: allVerified
+  };
+}
+tenantOnboardingRouter.get("/me", requireRole("tenant"), (req, res) => {
+  const user = req.currentUser;
+  ensureTenantForms(user.id);
+  const db = getDb();
+  const forms = db.prepare(`
+    SELECT * FROM tenant_onboarding_forms
+    WHERE tenant_id = ?
+    ORDER BY id ASC
+  `).all(user.id);
+  const assignedAgent = resolveOriginatingAgentForTenant(user.id);
+  res.json({
+    forms,
+    summary: buildSummary2(forms),
+    assignedAgent: assignedAgent ? {
+      id: assignedAgent.id,
+      name: assignedAgent.name,
+      email: assignedAgent.email,
+      phone: assignedAgent.phone,
+      branch: assignedAgent.branch
+    } : null
+  });
+});
+tenantOnboardingRouter.post("/me/submit", requireRole("tenant"), (req, res) => {
+  const user = req.currentUser;
+  const { form_id, file_name, reference_note } = req.body;
+  if (!form_id) {
+    res.status(400).json({ error: "form_id is required" });
+    return;
+  }
+  const agent = resolveOriginatingAgentForTenant(user.id);
+  ensureTenantForms(user.id);
+  const db = getDb();
+  const existing = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE id = ? AND tenant_id = ?").get(Number(form_id), user.id);
+  if (!existing) {
+    res.status(404).json({ error: "Onboarding form not found" });
+    return;
+  }
+  const cleanFile = (file_name || "").trim() || `${String(existing.form_key)}_${user.name.replace(/\s+/g, "_")}.pdf`;
+  const cleanNote = (reference_note || "").trim();
+  const agentId = agent?.id ?? (existing.assigned_agent_id ? Number(existing.assigned_agent_id) : null);
+  db.prepare(`
+    UPDATE tenant_onboarding_forms
+    SET assigned_agent_id = ?,
+        file_name = ?,
+        reference_note = ?,
+        status = 'Submitted',
+        rejection_reason = '',
+        submitted_at = datetime('now')
+    WHERE id = ?
+  `).run(agentId, cleanFile, cleanNote, Number(form_id));
+  db.prepare(`
+    INSERT INTO documents (title, category, property_id, owner_user_id, visibility, file_name, file_size, summary_content)
+    VALUES (?, 'Tenant Onboarding & FICA', ?, ?, 'both', ?, 'Uploaded', ?)
+  `).run(
+    `${user.name} \u2014 ${String(existing.form_title)}`,
+    agent?.property_id ?? null,
+    user.id,
+    cleanFile,
+    `Tenant Onboarding Submission by ${user.name} (${user.email}) \u2014 Routed to Managing Agent ${agent?.name || "Assigned Agent"}. File: ${cleanFile}${cleanNote ? ` \u2022 Note: ${cleanNote}` : ""}`
+  );
+  if (agent) {
+    db.prepare(`
+      INSERT INTO messages (
+        thread_subject, participant_user_id, sender_user_id, property_id, body,
+        is_read_by_agent, is_read_by_participant
+      ) VALUES (?, ?, ?, ?, ?, 0, 1)
+    `).run(
+      `Tenant Verification Submitted \u2014 ${user.name}`,
+      user.id,
+      user.id,
+      agent.property_id ?? null,
+      `${user.name} submitted "${String(existing.form_title)}" (${cleanFile}) for your verification and acceptance.${cleanNote ? ` Note: ${cleanNote}.` : ""} Open Landlords & Tenants \u2192 Tenants to review and accept.`
+    );
+  }
+  const forms = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE tenant_id = ? ORDER BY id ASC").all(user.id);
+  res.json({
+    ok: true,
+    forms,
+    summary: buildSummary2(forms),
+    routedToAgent: agent ? { id: agent.id, name: agent.name, email: agent.email, branch: agent.branch } : null
+  });
+});
+tenantOnboardingRouter.get("/all", requireRole("agent", "agency"), (req, res) => {
+  const user = req.currentUser;
+  const db = getDb();
+  let tenants;
+  if (user.role === "agent") {
+    tenants = db.prepare(`
+      SELECT DISTINCT u.id, u.name, u.email, u.phone, u.fica_status, u.avatar_initials,
+             u.employer_or_business, u.monthly_net_income
+      FROM users u
+      WHERE u.role = 'tenant'
+        AND (
+          EXISTS (
+            SELECT 1 FROM leases l
+            JOIN units un ON un.id = l.unit_id
+            JOIN properties p ON p.id = un.property_id
+            WHERE l.tenant_id = u.id AND p.assigned_agent_id = ?
+          )
+          OR EXISTS (
+            SELECT 1 FROM tenant_onboarding_forms tof
+            WHERE tof.tenant_id = u.id AND tof.assigned_agent_id = ?
+          )
+        )
+      ORDER BY u.id ASC
+    `).all(user.id, user.id);
+  } else {
+    tenants = db.prepare(`
+      SELECT id, name, email, phone, fica_status, avatar_initials, employer_or_business, monthly_net_income
+      FROM users
+      WHERE role = 'tenant'
+      ORDER BY id ASC
+    `).all();
+  }
+  const items = tenants.map((t) => {
+    const tId = Number(t.id);
+    ensureTenantForms(tId);
+    const assignedAgent = resolveOriginatingAgentForTenant(tId);
+    const forms = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE tenant_id = ? ORDER BY id ASC").all(tId);
+    const leaseInfo = db.prepare(`
+      SELECT p.name || ' \u2014 ' || un.unit_number AS unit_label
+      FROM leases l
+      JOIN units un ON un.id = l.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE l.tenant_id = ?
+      ORDER BY CASE WHEN l.status != 'Ended' THEN 0 ELSE 1 END, l.id DESC
+      LIMIT 1
+    `).get(tId);
+    return {
+      tenant: { ...t, unit_label: leaseInfo?.unit_label || "Prospective / Assigned Tenant" },
+      assignedAgent: assignedAgent ? { id: assignedAgent.id, name: assignedAgent.name, email: assignedAgent.email, branch: assignedAgent.branch } : null,
+      canVerify: user.role === "agent" && assignedAgent?.id === user.id,
+      forms,
+      summary: buildSummary2(forms)
+    };
+  });
+  res.json({ tenants: items });
+});
+tenantOnboardingRouter.put("/:formId/review", requireRole("agent", "agency"), (req, res) => {
+  const user = req.currentUser;
+  const formId = Number(req.params.formId);
+  const { decision, rejection_reason } = req.body;
+  if (decision !== "Verified" && decision !== "Rejected") {
+    res.status(400).json({ error: 'decision must be "Verified" or "Rejected"' });
+    return;
+  }
+  const db = getDb();
+  const existing = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE id = ?").get(formId);
+  if (!existing) {
+    res.status(404).json({ error: "Onboarding form not found" });
+    return;
+  }
+  const tenantId = Number(existing.tenant_id);
+  const assignedAgent = resolveOriginatingAgentForTenant(tenantId);
+  if (user.role !== "agent" || !assignedAgent || assignedAgent.id !== user.id) {
+    res.status(403).json({
+      error: `Only the assigned managing agent (${assignedAgent?.name || "Originating Agent"}) can verify and accept this tenant's forms.`
+    });
+    return;
+  }
+  if (decision === "Verified") {
+    db.prepare(`
+      UPDATE tenant_onboarding_forms
+      SET status = 'Verified',
+          verified_by_name = ?,
+          verified_at = datetime('now'),
+          rejection_reason = ''
+      WHERE id = ?
+    `).run(user.name, formId);
+  } else {
+    db.prepare(`
+      UPDATE tenant_onboarding_forms
+      SET status = 'Rejected',
+          verified_by_name = ?,
+          verified_at = datetime('now'),
+          rejection_reason = ?
+      WHERE id = ?
+    `).run(user.name, (rejection_reason || "Document incomplete or illegible \u2014 please re-upload.").trim(), formId);
+  }
+  const forms = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE tenant_id = ? ORDER BY id ASC").all(tenantId);
+  const summary = buildSummary2(forms);
+  if (summary.allVerified) {
+    db.prepare("UPDATE users SET fica_status = 'Verified' WHERE id = ?").run(tenantId);
+    db.prepare(`
+      INSERT INTO messages (
+        thread_subject, participant_user_id, sender_user_id, property_id, body,
+        is_read_by_agent, is_read_by_participant
+      ) VALUES (?, ?, ?, ?, ?, 1, 0)
+    `).run(
+      "Tenant Onboarding Complete \u2014 Dashboard Unlocked",
+      tenantId,
+      user.id,
+      assignedAgent.property_id ?? null,
+      `Your managing agent (${user.name}) has verified and accepted all 5 mandatory onboarding & FICA forms. Your Tenant Portal Dashboard is now fully unlocked!`
+    );
+  }
+  res.json({ ok: true, forms, summary });
+});
+tenantOnboardingRouter.post("/tenant/:tenantId/verify-all-submitted", requireRole("agent", "agency"), (req, res) => {
+  const user = req.currentUser;
+  const tenantId = Number(req.params.tenantId);
+  const db = getDb();
+  ensureTenantForms(tenantId);
+  const assignedAgent = resolveOriginatingAgentForTenant(tenantId);
+  if (user.role !== "agent" || !assignedAgent || assignedAgent.id !== user.id) {
+    res.status(403).json({
+      error: `Only the assigned managing agent (${assignedAgent?.name || "Originating Agent"}) can verify and accept this tenant's forms.`
+    });
+    return;
+  }
+  const info = db.prepare(`
+    UPDATE tenant_onboarding_forms
+    SET status = 'Verified',
+        verified_by_name = ?,
+        verified_at = datetime('now'),
+        rejection_reason = ''
+    WHERE tenant_id = ? AND status = 'Submitted'
+  `).run(user.name, tenantId);
+  const forms = db.prepare("SELECT * FROM tenant_onboarding_forms WHERE tenant_id = ? ORDER BY id ASC").all(tenantId);
+  const summary = buildSummary2(forms);
+  if (summary.allVerified) {
+    db.prepare("UPDATE users SET fica_status = 'Verified' WHERE id = ?").run(tenantId);
+    db.prepare(`
+      INSERT INTO messages (
+        thread_subject, participant_user_id, sender_user_id, property_id, body,
+        is_read_by_agent, is_read_by_participant
+      ) VALUES (?, ?, ?, ?, ?, 1, 0)
+    `).run(
+      "Tenant Onboarding Complete \u2014 Dashboard Unlocked",
+      tenantId,
+      user.id,
+      assignedAgent.property_id ?? null,
+      `Your managing agent (${user.name}) has verified and accepted all 5 mandatory onboarding & FICA forms. Your Tenant Portal Dashboard is now fully unlocked!`
+    );
+  }
+  res.json({ ok: true, verifiedNow: Number(info.changes), forms, summary });
+});
+
 // server/app.ts
 var dbInitialized = false;
 function createApiApp() {
@@ -7703,6 +8135,7 @@ function createApiApp() {
   app2.use("/api/work", attachUser, workRouter);
   app2.use("/api/forms", attachUser, formsRouter);
   app2.use("/api/landlord-onboarding", attachUser, landlordOnboardingRouter);
+  app2.use("/api/tenant-onboarding", attachUser, tenantOnboardingRouter);
   app2.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found" });
   });

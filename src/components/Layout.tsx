@@ -121,7 +121,12 @@ export function Layout({
           { id: 'financials', label: 'Financials & Payouts', icon: <Wallet className="w-4 h-4" />, badge: badges.unpaidInvoices },
           { id: 'maintenance', label: 'Maintenance & Vendors', icon: <Wrench className="w-4 h-4" />, badge: badges.pendingMaintenanceApprovals },
           { id: 'inspections', label: 'Inspections', icon: <ClipboardCheck className="w-4 h-4" />, badge: badges.unsignedInspections },
-          { id: 'people', label: 'Landlords & Tenants', icon: <Users className="w-4 h-4" />, badge: badges.pendingLandlordVerifications },
+          {
+            id: 'people',
+            label: 'Landlords & Tenants',
+            icon: <Users className="w-4 h-4" />,
+            badge: (badges.pendingLandlordVerifications || 0) + (badges.pendingTenantVerifications || 0),
+          },
           { id: 'forms', label: 'Forms Vault & Library', icon: <FileText className="w-4 h-4" /> },
           { id: 'comms', label: 'Messages & Vault', icon: <MessageSquare className="w-4 h-4" />, badge: badges.unreadMessages },
         ]

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createSchema } from './schema.ts';
-import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments, seedVerifiedDemoLandlord } from './seed.ts';
+import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments, seedVerifiedDemoLandlord, seedVerifiedDemoTenant } from './seed.ts';
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -211,6 +211,7 @@ export function initDb(): DatabaseSync {
     seedFormsDatabases(db);
     balanceAgentPropertyAssignments(db);
     seedVerifiedDemoLandlord(db);
+    seedVerifiedDemoTenant(db);
     migrateViewingApplicationLinks(db);
   }
   return db;
@@ -220,6 +221,7 @@ export function resetDemoDb(): DatabaseSync {
   const db = getDb();
   db.exec('PRAGMA foreign_keys = OFF;');
   const tables = [
+    'tenant_onboarding_forms',
     'landlord_onboarding_forms',
     'google_drive_connections',
     'agency_forms',

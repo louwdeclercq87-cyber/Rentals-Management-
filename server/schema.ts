@@ -468,5 +468,22 @@ export function createSchema(db: DatabaseSync): void {
       verified_at TEXT NOT NULL DEFAULT '',
       UNIQUE(landlord_id, form_key)
     );
+
+    CREATE TABLE IF NOT EXISTS tenant_onboarding_forms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      form_key TEXT NOT NULL,
+      form_title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      reference_note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Submitted', 'Verified', 'Rejected')),
+      verified_by_name TEXT NOT NULL DEFAULT '',
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT NOT NULL DEFAULT '',
+      verified_at TEXT NOT NULL DEFAULT '',
+      UNIQUE(tenant_id, form_key)
+    );
   `);
 }
