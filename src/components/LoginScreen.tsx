@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import type { UserRole, PersonaSummary, AgencySummary } from '../types.ts';
 
 type LoginFlowScreen =
+  | 'welcome'           // Screen 0: Welcome start screen -> Agency vs Rent Out / Rent
   | 'agency-gate'       // Screen 1: Sign into YOUR agency first (never shows PropPulse & Seeff together)
   | 'agency-hub'        // Screen 2: Inside your signed-in agency -> choose Agency Principal or Managing Agent
   | 'staff-signin'      // Screen 3: Dedicated Principal OR Agent sign-in screen (locked to that agency)
@@ -88,7 +89,7 @@ function PortalIcon({ role, className = 'w-5 h-5' }: { role: UserRole; className
 export function LoginScreen() {
   const { personas, login, showToast } = useAuth();
 
-  const [screen, setScreen] = useState<LoginFlowScreen>('agency-gate');
+  const [screen, setScreen] = useState<LoginFlowScreen>('welcome');
   const [signedInAgency, setSignedInAgency] = useState<AgencySummary | null>(null);
   const [activeRole, setActiveRole] = useState<UserRole>('agency');
 
@@ -212,6 +213,119 @@ export function LoginScreen() {
   }
 
   // ============================================================================
+  // SCREEN 0: WELCOME START SCREEN (Agency vs Looking to Rent Out or Rent)
+  // ============================================================================
+  if (screen === 'welcome') {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+        <header className="border-b border-slate-800/80 px-6 py-4">
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                <Building2 className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="text-base font-extrabold tracking-tight">Rental Management Cloud</h1>
+                <p className="text-[11px] text-slate-400">South African Residential Property &amp; Trust Platform</p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs text-slate-300">
+              <Lock className="w-3.5 h-3.5 text-emerald-400" /> PPRA &amp; FICA Ready
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center px-6 py-12">
+          <div className="max-w-4xl w-full space-y-10">
+            <div className="text-center max-w-2xl mx-auto space-y-3">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <Sparkles className="w-3.5 h-3.5" /> Welcome
+              </div>
+              <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
+                Welcome to Your Residential Rental Platform
+              </h2>
+              <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
+                Tell us who you are so we can take you straight to the right sign-in screen.
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-6">
+              {/* Path 1: Real Estate Agency */}
+              <button
+                type="button"
+                onClick={() => {
+                  setAgencyError('');
+                  setScreen('agency-gate');
+                }}
+                className="group text-left p-7 sm:p-8 rounded-3xl bg-slate-900 border-2 border-slate-800 hover:border-emerald-400/80 hover:bg-slate-900/90 transition-all flex flex-col justify-between gap-7 shadow-xl"
+              >
+                <div className="space-y-4">
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center">
+                    <Landmark className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
+                      Agency Principals &amp; Rental Agents
+                    </p>
+                    <h3 className="mt-1 text-2xl font-extrabold text-white">
+                      I&apos;m Part of an Agency
+                    </h3>
+                    <p className="mt-2 text-sm text-slate-400 leading-relaxed">
+                      Sign in to your private agency workspace to manage your residential portfolio, rental agents, viewings, leases, and trust accounting.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-800 flex items-center justify-between text-sm font-extrabold text-emerald-400 group-hover:text-emerald-300">
+                  <span>Go to Agency Sign In</span>
+                  <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
+                </div>
+              </button>
+
+              {/* Path 2: Landlord (Rent Out) or Tenant (Rent) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSignedInAgency(null);
+                  setErrorMsg('');
+                  setScreen('client-hub');
+                }}
+                className="group text-left p-7 sm:p-8 rounded-3xl bg-slate-900 border-2 border-slate-800 hover:border-indigo-400/80 hover:bg-slate-900/90 transition-all flex flex-col justify-between gap-7 shadow-xl"
+              >
+                <div className="space-y-4">
+                  <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 flex items-center justify-center">
+                    <Home className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
+                      Landlords &amp; Tenants
+                    </p>
+                    <h3 className="mt-1 text-2xl font-extrabold text-white">
+                      I&apos;m Looking to Rent Out or Rent
+                    </h3>
+                    <p className="mt-2 text-sm text-slate-400 leading-relaxed">
+                      Sign in as a property owner (Landlord) to track rental payouts &amp; approvals, or as a Tenant to manage your lease, rent &amp; maintenance.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-800 flex items-center justify-between text-sm font-extrabold text-indigo-300 group-hover:text-indigo-200">
+                  <span>Go to Landlord &amp; Tenant Sign In</span>
+                  <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
+                </div>
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <footer className="border-t border-slate-900 px-6 py-4 text-center text-xs text-slate-500">
+          Secure role-isolated portals • South African Residential Property Management
+        </footer>
+      </div>
+    );
+  }
+
+  // ============================================================================
   // SCREEN 1: AGENCY WORKSPACE SIGN-IN GATE
   // (PropPulse & Seeff are NEVER shown together on the same screen!)
   // ============================================================================
@@ -220,17 +334,14 @@ export function LoginScreen() {
       <div className="min-h-screen bg-slate-950 text-white flex flex-col">
         <header className="border-b border-slate-800/80 px-6 py-4">
           <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                <Building2 className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-base font-extrabold tracking-tight">Rental Management Cloud</h1>
-                <p className="text-[11px] text-slate-400">Private Multi-Agency Workspace</p>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setScreen('welcome')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Welcome
+            </button>
 
-            {/* Completely Separate Screen for Landlords & Tenants */}
             <button
               type="button"
               onClick={() => {
@@ -499,13 +610,22 @@ export function LoginScreen() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setScreen('agency-gate')}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300 inline-flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Agency Staff Sign In
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScreen('welcome')}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300 inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Welcome
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('agency-gate')}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-200 inline-flex items-center gap-1.5"
+              >
+                Agency Staff Sign In <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </header>
 
