@@ -96,13 +96,13 @@ authRouter.post('/agency-signin', (req, res) => {
     if (bySettings) {
       matchedAgencyId = bySettings.id;
     } else {
-      const byStaff = db.prepare(`
+      const byUser = db.prepare(`
         SELECT COALESCE(agency_id, 1) AS agency_id
         FROM users
-        WHERE LOWER(email) = ? AND role IN ('agency', 'agent')
+        WHERE LOWER(email) = ?
         LIMIT 1
       `).get(raw) as { agency_id: number } | undefined;
-      if (byStaff) matchedAgencyId = byStaff.agency_id;
+      if (byUser) matchedAgencyId = byUser.agency_id;
     }
   }
 
