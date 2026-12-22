@@ -24,6 +24,7 @@ export interface AuthUser {
   agent_split_pct?: number;
   monthly_target?: number;
   ffc_expiry_date?: string;
+  agency_id: number;
 }
 
 export interface AuthedRequest extends Request {
@@ -44,7 +45,7 @@ export function attachUser(req: AuthedRequest, res: Response, next: NextFunction
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
            maintenance_auto_approve_limit, employer_or_business, monthly_net_income,
            emergency_contact_name, emergency_contact_phone, branch, agent_split_pct,
-           monthly_target, ffc_expiry_date
+           monthly_target, ffc_expiry_date, COALESCE(agency_id, 1) AS agency_id
     FROM users WHERE id = ?
   `).get(userId) as AuthUser | undefined;
 

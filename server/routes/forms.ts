@@ -40,11 +40,12 @@ formsRouter.get('/drive-connections', requireRole('agent'), (req: AuthedRequest,
   `).get(user.id) as Record<string, unknown> | undefined;
 
   const agencyConnection = db.prepare(`
-    SELECT * FROM google_drive_connections
-    WHERE scope = 'agency'
-    ORDER BY id DESC
+    SELECT g.* FROM google_drive_connections g
+    JOIN users u ON u.id = g.owner_user_id
+    WHERE g.scope = 'agency' AND COALESCE(u.agency_id, 1) = ?
+    ORDER BY g.id DESC
     LIMIT 1
-  `).get() as Record<string, unknown> | undefined;
+  `).get(user.agency_id || 1) as Record<string, unknown> | undefined;
 
   res.json({
     personalConnection: personalConnection || null,
@@ -205,16 +206,16 @@ formsRouter.get('/personal', requireRole('agent'), (req: AuthedRequest, res) => 
   const landlords = db.prepare(`
     SELECT id, name, email, phone, entity_name
     FROM users
-    WHERE role = 'landlord'
+    WHERE role = 'landlord' AND agency_id = ?
     ORDER BY name ASC
-  `).all() as Array<Record<string, unknown>>;
+  `).all(user.agency_id || 1) as Array<Record<string, unknown>>;
 
   const tenants = db.prepare(`
     SELECT id, name, email, phone
     FROM users
-    WHERE role = 'tenant'
+    WHERE role = 'tenant' AND agency_id = ?
     ORDER BY name ASC
-  `).all() as Array<Record<string, unknown>>;
+  `).all(user.agency_id || 1) as Array<Record<string, unknown>>;
 
   res.json({
     forms,
@@ -348,13 +349,15 @@ formsRouter.delete('/personal/:id', requireRole('agent'), (req: AuthedRequest, r
 // 2. AGENCY FORMS DATABASE (PRINCIPAL UPLOADS, WHOLE AGENCY CAN USE)
 // ============================================================================
 
-formsRouter.get('/agency', requireRole('agent'), (_req: AuthedRequest, res) => {
+formsRouter.get('/agency', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
   const db = getDb();
   const forms = db.prepare(`
     SELECT *
     FROM agency_forms
+    WHERE agency_id = ?
     ORDER BY is_mandatory DESC, created_at DESC, id DESC
-  `).all() as Array<Record<string, unknown>>;
+  `).all(user.agency_id || 1) as Array<Record<string, unknown>>;
 
   res.json({ forms });
 });
@@ -401,13 +404,14 @@ formsRouter.post('/agency', requireRole('agency'), (req: AuthedRequest, res) => 
 
   const result = db.prepare(`
     INSERT INTO agency_forms (
-      uploaded_by_user_id, uploaded_by_name, title, category, audience, version,
+      uploaded_by_user_id, uploaded_by_name, agency_id, title, category, audience, version,
       file_name, file_size, description, form_content, is_mandatory,
       google_drive_url, google_drive_file_id, google_drive_synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     user.id,
     user.name,
+    user.agency_id || 1,
     cleanTitle,
     String(category || 'Lease & Mandate').trim(),
     String(audience || 'All Agents').trim(),

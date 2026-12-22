@@ -17,6 +17,9 @@ workRouter.get('/', requireRole('agent', 'agency', 'landlord'), (req: AuthedRequ
   } else if (user.role === 'agent') {
     where = 'WHERE (w.agent_id = ? OR p.assigned_agent_id = ?)';
     params.push(user.id, user.id);
+  } else if (user.role === 'agency') {
+    where = 'WHERE COALESCE(ag.agency_id, p.agency_id, 1) = ?';
+    params.push(user.agency_id || 1);
   }
 
   const sql = `
@@ -25,6 +28,7 @@ workRouter.get('/', requireRole('agent', 'agency', 'landlord'), (req: AuthedRequ
            ld.name AS landlord_name, ld.entity_name AS landlord_entity,
            un.unit_number
     FROM agent_work_logs w
+    LEFT JOIN users ag ON ag.id = w.agent_id
     LEFT JOIN properties p ON p.id = w.property_id
     LEFT JOIN users ld ON ld.id = p.landlord_id
     LEFT JOIN units un ON un.id = w.unit_id
@@ -39,16 +43,17 @@ workRouter.get('/', requireRole('agent', 'agency', 'landlord'), (req: AuthedRequ
   const featuredCount = logs.filter((l) => Number(l.featured) === 1).length;
   const sharedWithLandlords = logs.filter((l) => Number(l.visible_to_landlord) === 1).length;
 
-  // Live portfolio track record metrics (scoped to this agent when role === 'agent')
+  const aid = user.agency_id || 1;
+  // Live portfolio track record metrics (scoped to this agent or this agency)
   const completedViewings = user.role === 'agent'
     ? Number((db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = ? AND pv.status = 'Attended'").get(user.id) as { c: number }).c)
-    : Number((db.prepare("SELECT COUNT(*) AS c FROM property_viewings WHERE status = 'Attended'").get() as { c: number }).c);
+    : Number((db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.agency_id = ? AND pv.status = 'Attended'").get(aid) as { c: number }).c);
   const activeLeases = user.role === 'agent'
     ? Number((db.prepare("SELECT COUNT(*) AS c FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = ? AND l.status != 'Ended'").get(user.id) as { c: number }).c)
-    : Number((db.prepare("SELECT COUNT(*) AS c FROM leases WHERE status != 'Ended'").get() as { c: number }).c);
+    : Number((db.prepare("SELECT COUNT(*) AS c FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.agency_id = ? AND l.status != 'Ended'").get(aid) as { c: number }).c);
   const publishedPosts = user.role === 'agent'
     ? Number((db.prepare("SELECT COUNT(*) AS c FROM marketing_posts mp JOIN properties p ON p.id = mp.property_id WHERE p.assigned_agent_id = ? AND mp.status = 'Published'").get(user.id) as { c: number }).c)
-    : Number((db.prepare("SELECT COUNT(*) AS c FROM marketing_posts WHERE status = 'Published'").get() as { c: number }).c);
+    : Number((db.prepare("SELECT COUNT(*) AS c FROM marketing_posts mp JOIN properties p ON p.id = mp.property_id WHERE p.agency_id = ? AND mp.status = 'Published'").get(aid) as { c: number }).c);
 
   res.json({
     logs,

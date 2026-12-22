@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createSchema } from './schema.ts';
-import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments, seedVerifiedDemoLandlord, seedVerifiedDemoTenant } from './seed.ts';
+import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments, seedVerifiedDemoLandlord, seedVerifiedDemoTenant, seedSeeffHermanusAgency } from './seed.ts';
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -190,6 +190,42 @@ function migrateFormsGoogleDrive(db: DatabaseSync): void {
   }
 }
 
+function migrateMultiAgency(db: DatabaseSync): void {
+  const tablesToCheck = ['users', 'properties', 'leads', 'agency_forms'];
+  for (const tbl of tablesToCheck) {
+    const cols = db.prepare(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>;
+    if (cols.length > 0 && !cols.some((c) => c.name === 'agency_id')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN agency_id INTEGER NOT NULL DEFAULT 1;`);
+    }
+  }
+
+  // Remove legacy CHECK(id = 1) on agency_settings so multiple agencies (e.g. Seeff Hermanus id=2) can coexist
+  const ddl = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agency_settings'").get() as { sql?: string } | undefined;
+  if (ddl?.sql && ddl.sql.includes('CHECK(id = 1)')) {
+    db.exec(`
+      CREATE TABLE agency_settings_new (
+        id INTEGER PRIMARY KEY,
+        agency_name TEXT NOT NULL DEFAULT 'PropPulse Property Management (Pty) Ltd',
+        trading_as TEXT NOT NULL DEFAULT 'PropPulse SA',
+        ppra_ffc_number TEXT NOT NULL DEFAULT 'FFC-2026-88412',
+        ppra_ffc_expiry TEXT NOT NULL DEFAULT '2026-12-31',
+        vat_number TEXT NOT NULL DEFAULT '4091827364',
+        trust_bank_name TEXT NOT NULL DEFAULT 'First National Bank (FNB)',
+        trust_account_number TEXT NOT NULL DEFAULT '6289-4410-7741 (Sec 54 Trust)',
+        default_commission_pct REAL NOT NULL DEFAULT 8.5,
+        default_escalation_pct REAL NOT NULL DEFAULT 8.0,
+        default_auto_approve_limit REAL NOT NULL DEFAULT 2500.0,
+        headquarters TEXT NOT NULL DEFAULT 'Cape Town & Johannesburg',
+        principal_email TEXT NOT NULL DEFAULT 'pieter@proppulse.co.za',
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO agency_settings_new SELECT * FROM agency_settings;
+      DROP TABLE agency_settings;
+      ALTER TABLE agency_settings_new RENAME TO agency_settings;
+    `);
+  }
+}
+
 export function initDb(): DatabaseSync {
   const db = getDb();
   createSchema(db);
@@ -197,6 +233,7 @@ export function initDb(): DatabaseSync {
   migrateLeadsAndViewings(db);
   migrateViewingApplicationLinks(db);
   migrateFormsGoogleDrive(db);
+  migrateMultiAgency(db);
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (countRow.count === 0) {
     seedDatabase(db);
@@ -212,6 +249,7 @@ export function initDb(): DatabaseSync {
     balanceAgentPropertyAssignments(db);
     seedVerifiedDemoLandlord(db);
     seedVerifiedDemoTenant(db);
+    seedSeeffHermanusAgency(db);
     migrateViewingApplicationLinks(db);
   }
   return db;

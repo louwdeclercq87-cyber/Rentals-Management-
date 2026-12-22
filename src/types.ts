@@ -29,6 +29,8 @@ export interface PersonaSummary {
   avatar_initials: string;
   entity_name: string;
   phone: string;
+  branch?: string;
+  agency_id?: number;
   property_count: number;
   active_unit_label: string | null;
   onboarding_verified?: number | boolean;

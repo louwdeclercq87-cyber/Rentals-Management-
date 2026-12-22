@@ -30,7 +30,7 @@ leadsRouter.get('/', requireRole('agent'), (req: AuthedRequest, res) => {
         JOIN properties p2 ON p2.id = pv2.property_id
         WHERE pv2.lead_id = ld.id AND p2.assigned_agent_id = ?
       )
-    )` : ''}
+    )` : 'WHERE ld.agency_id = ?'}
     ORDER BY
       CASE ld.temperature WHEN 'Hot' THEN 1 WHEN 'Warm' THEN 2 ELSE 3 END,
       CASE ld.status
@@ -44,7 +44,7 @@ leadsRouter.get('/', requireRole('agent'), (req: AuthedRequest, res) => {
       END,
       ld.created_at DESC
   `;
-  const leads = (user.role === 'agent' ? db.prepare(leadsSql).all(user.id, user.id) : db.prepare(leadsSql).all()) as Array<Record<string, unknown>>;
+  const leads = (user.role === 'agent' ? db.prepare(leadsSql).all(user.id, user.id) : db.prepare(leadsSql).all(user.agency_id || 1)) as Array<Record<string, unknown>>;
 
   const viewingsSql = `
     SELECT pv.*,
@@ -70,10 +70,10 @@ leadsRouter.get('/', requireRole('agent'), (req: AuthedRequest, res) => {
     JOIN properties p ON p.id = pv.property_id
     LEFT JOIN units un ON un.id = pv.unit_id
     LEFT JOIN applications app ON app.id = pv.application_id
-    ${user.role === 'agent' ? 'WHERE p.assigned_agent_id = ?' : ''}
+    ${user.role === 'agent' ? 'WHERE p.assigned_agent_id = ?' : 'WHERE p.agency_id = ?'}
     ORDER BY pv.viewing_date DESC, pv.id DESC
   `;
-  const viewings = (user.role === 'agent' ? db.prepare(viewingsSql).all(user.id) : db.prepare(viewingsSql).all()) as Array<Record<string, unknown>>;
+  const viewings = (user.role === 'agent' ? db.prepare(viewingsSql).all(user.id) : db.prepare(viewingsSql).all(user.agency_id || 1)) as Array<Record<string, unknown>>;
 
   // Attach shown properties list onto each lead for quick rendering
   const shownMap = new Map<number, Array<{ id: number; label: string; viewing_date: string; status: string; interest_level: string; application_id: number | null; application_stage: string | null }>>();
@@ -159,11 +159,12 @@ leadsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     ? (initial_viewing_status === 'Attended' ? (resolvedTemp === 'Cold' ? 'Cold / Lost' : 'Shown Property') : 'Viewing Scheduled')
     : String(status || (resolvedTemp === 'Cold' ? 'Cold / Lost' : 'New Lead'));
 
+  const agencyId = req.currentUser!.agency_id || 1;
   const result = db.prepare(`
     INSERT INTO leads (
       full_name, email, phone, source, status, temperature, budget_min, budget_max,
-      preferred_area, desired_move_in, preferred_unit_id, next_follow_up, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      preferred_area, desired_move_in, preferred_unit_id, agency_id, next_follow_up, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(full_name),
     String(email || ''),
@@ -176,6 +177,7 @@ leadsRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     String(preferred_area || ''),
     String(desired_move_in || ''),
     unitId,
+    agencyId,
     String(next_follow_up || ''),
     String(notes || '')
   );

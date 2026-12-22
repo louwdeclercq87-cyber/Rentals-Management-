@@ -590,6 +590,7 @@ export function seedDatabase(db: DatabaseSync): void {
   balanceAgentPropertyAssignments(db);
   seedVerifiedDemoLandlord(db);
   seedVerifiedDemoTenant(db);
+  seedSeeffHermanusAgency(db);
 }
 
 export function seedAgencyPortal(db: DatabaseSync): void {
@@ -1476,5 +1477,67 @@ export function seedVerifiedDemoTenant(db: DatabaseSync): void {
 
   for (const f of verifiedForms) {
     insertForm.run(liam.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
+  }
+}
+
+export function seedSeeffHermanusAgency(db: DatabaseSync): void {
+  // Ensure Seeff Hermanus agency_settings row (id = 2) with clean, blank-slate defaults
+  const existingSettings = db.prepare('SELECT id FROM agency_settings WHERE id = 2').get();
+  if (!existingSettings) {
+    db.prepare(`
+      INSERT INTO agency_settings (
+        id, agency_name, trading_as, ppra_ffc_number, ppra_ffc_expiry, vat_number,
+        trust_bank_name, trust_account_number, default_commission_pct, default_escalation_pct,
+        default_auto_approve_limit, headquarters, principal_email
+      ) VALUES (
+        2, 'Seeff Properties Hermanus (Pty) Ltd', 'Seeff Hermanus', 'FFC-2026-SEEFF-HM', '2027-12-31',
+        '', 'First National Bank (FNB)', 'Pending Trust Setup', 8.5, 8.0, 2500.0,
+        'Hermanus, Overberg, Western Cape', 'principal@seeffhermanus.co.za'
+      )
+    `).run();
+  }
+
+  // Ensure Seeff Hermanus Agency Principal (agency_id = 2)
+  const existingPrincipal = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'principal@seeffhermanus.co.za'").get();
+  if (!existingPrincipal) {
+    db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+        branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+      ) VALUES (
+        'agency', 'Seeff Hermanus Principal', 'principal@seeffhermanus.co.za', 'demo123', '+27 28 312 1110',
+        'FFC-2026-SEEFF-HM', 'Verified', 'SH', 'Seeff Hermanus', '', 'FNB', '', 8.5, 2500,
+        'Hermanus', 100.0, 0, '2027-12-31', 2
+      )
+    `).run();
+  }
+
+  // Ensure 5 Seeff Hermanus Rental Agents (agency_id = 2) with ZERO properties/data loaded
+  const seeffAgents = [
+    { name: 'Chanté Louw', email: 'chante@seeffhermanus.co.za', phone: '+27 82 610 2101', ffc: 'FFC-2026-HM-01', initials: 'CL' },
+    { name: 'Francois Botha', email: 'francois@seeffhermanus.co.za', phone: '+27 82 610 2102', ffc: 'FFC-2026-HM-02', initials: 'FB' },
+    { name: 'Zanele Dlamini', email: 'zanele@seeffhermanus.co.za', phone: '+27 82 610 2103', ffc: 'FFC-2026-HM-03', initials: 'ZD' },
+    { name: 'Johan Visser', email: 'johan@seeffhermanus.co.za', phone: '+27 82 610 2104', ffc: 'FFC-2026-HM-04', initials: 'JV' },
+    { name: 'Mariska Nel', email: 'mariska@seeffhermanus.co.za', phone: '+27 82 610 2105', ffc: 'FFC-2026-HM-05', initials: 'MN' },
+  ];
+
+  const checkAgent = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)');
+  const insertAgent = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+      branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+    ) VALUES (
+      'agent', ?, ?, 'demo123', ?, ?, 'Verified', ?,
+      'Seeff Hermanus', '', 'FNB', '', 8.5, 2500,
+      'Hermanus', 60.0, 15000, '2027-12-31', 2
+    )
+  `);
+
+  for (const ag of seeffAgents) {
+    if (!checkAgent.get(ag.email)) {
+      insertAgent.run(ag.name, ag.email, ag.phone, ag.ffc, ag.initials);
+    }
   }
 }

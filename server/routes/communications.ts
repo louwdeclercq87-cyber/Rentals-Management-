@@ -27,13 +27,13 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l WHERE l.landlord_id = u.id AND l.status != 'Ended') AS active_rent_roll
       FROM users u
-      WHERE u.role = 'landlord'
+      WHERE u.role = 'landlord' AND u.agency_id = ?
       ORDER BY u.name ASC
     `;
 
   const landlords = user.role === 'agent'
     ? db.prepare(landlordsSql).all(user.id, user.id, user.id, user.id)
-    : db.prepare(landlordsSql).all();
+    : db.prepare(landlordsSql).all(user.agency_id || 1);
 
   const tenantsSql = user.role === 'agent'
     ? `
@@ -59,13 +59,13 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
         (SELECT l.end_date FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS lease_end_date,
         (SELECT COALESCE(SUM(i.total_amount - i.amount_paid), 0) FROM invoices i WHERE i.tenant_id = u.id) AS account_balance
       FROM users u
-      WHERE u.role = 'tenant'
+      WHERE u.role = 'tenant' AND u.agency_id = ?
       ORDER BY u.name ASC
     `;
 
   const tenants = user.role === 'agent'
     ? db.prepare(tenantsSql).all(user.id, user.id, user.id, user.id)
-    : db.prepare(tenantsSql).all();
+    : db.prepare(tenantsSql).all(user.agency_id || 1);
 
   res.json({ landlords, tenants });
 });
@@ -85,12 +85,13 @@ communicationsRouter.post('/people', requireRole('agent'), (req: AuthedRequest, 
 
   const initials = String(name).trim().split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'PP';
   const db = getDb();
+  const agencyId = req.currentUser!.agency_id || 1;
   const result = db.prepare(`
     INSERT INTO users (
       role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
       entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
-      employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone
-    ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone, agency_id
+    ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(role),
     String(name),
@@ -108,7 +109,8 @@ communicationsRouter.post('/people', requireRole('agent'), (req: AuthedRequest, 
     String(employer_or_business || ''),
     Number(monthly_net_income || 0),
     String(emergency_contact_name || ''),
-    String(emergency_contact_phone || '')
+    String(emergency_contact_phone || ''),
+    agencyId
   );
 
   res.status(201).json({ id: Number(result.lastInsertRowid) });
@@ -119,6 +121,7 @@ communicationsRouter.get('/', (req: AuthedRequest, res) => {
   const user = req.currentUser!;
   const db = getDb();
 
+  const aid = user.agency_id || 1;
   let messages: Array<Record<string, unknown>> = [];
   if (user.role === 'agency') {
     messages = db.prepare(`
@@ -130,8 +133,9 @@ communicationsRouter.get('/', (req: AuthedRequest, res) => {
       JOIN users s ON s.id = m.sender_user_id
       JOIN users part ON part.id = m.participant_user_id
       LEFT JOIN properties p ON p.id = m.property_id
+      WHERE COALESCE(p.agency_id, part.agency_id, s.agency_id, 1) = ?
       ORDER BY m.created_at ASC
-    `).all();
+    `).all(aid);
   } else if (user.role === 'agent') {
     messages = db.prepare(`
       SELECT m.*,
@@ -166,16 +170,17 @@ communicationsRouter.get('/', (req: AuthedRequest, res) => {
       SELECT a.*, p.name AS property_name
       FROM announcements a
       LEFT JOIN properties p ON p.id = a.property_id
+      WHERE COALESCE(p.agency_id, 1) = ?
       ORDER BY a.created_at DESC
-    `).all();
+    `).all(aid);
   } else if (user.role === 'agent') {
     announcements = db.prepare(`
       SELECT a.*, p.name AS property_name
       FROM announcements a
       LEFT JOIN properties p ON p.id = a.property_id
-      WHERE a.property_id IS NULL OR p.assigned_agent_id = ?
+      WHERE (a.property_id IS NULL AND ? = 1) OR p.assigned_agent_id = ?
       ORDER BY a.created_at DESC
-    `).all(user.id);
+    `).all(aid, user.id);
   } else if (user.role === 'landlord') {
     announcements = db.prepare(`
       SELECT a.*, p.name AS property_name
@@ -205,17 +210,21 @@ communicationsRouter.get('/', (req: AuthedRequest, res) => {
       FROM documents d
       LEFT JOIN properties p ON p.id = d.property_id
       LEFT JOIN leases l ON l.id = d.lease_id
+      LEFT JOIN users ow ON ow.id = d.owner_user_id
+      WHERE COALESCE(p.agency_id, ow.agency_id, 1) = ?
       ORDER BY d.uploaded_at DESC
-    `).all();
+    `).all(aid);
   } else if (user.role === 'agent') {
     documents = db.prepare(`
       SELECT d.*, p.name AS property_name, l.lease_code
       FROM documents d
       LEFT JOIN properties p ON p.id = d.property_id
       LEFT JOIN leases l ON l.id = d.lease_id
-      WHERE d.property_id IS NULL OR p.assigned_agent_id = ?
+      LEFT JOIN users ow ON ow.id = d.owner_user_id
+      WHERE COALESCE(p.agency_id, ow.agency_id, 1) = ?
+        AND (d.property_id IS NULL OR p.assigned_agent_id = ?)
       ORDER BY d.uploaded_at DESC
-    `).all(user.id);
+    `).all(aid, user.id);
   } else if (user.role === 'landlord') {
     documents = db.prepare(`
       SELECT d.*, p.name AS property_name, l.lease_code

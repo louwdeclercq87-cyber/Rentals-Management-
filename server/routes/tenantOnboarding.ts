@@ -261,9 +261,9 @@ tenantOnboardingRouter.get('/all', requireRole('agent', 'agency'), (req: AuthedR
     tenants = db.prepare(`
       SELECT id, name, email, phone, fica_status, avatar_initials, employer_or_business, monthly_net_income
       FROM users
-      WHERE role = 'tenant'
+      WHERE role = 'tenant' AND agency_id = ?
       ORDER BY id ASC
-    `).all() as Array<Record<string, unknown>>;
+    `).all(user.agency_id || 1) as Array<Record<string, unknown>>;
   }
 
   const items = tenants.map((t) => {

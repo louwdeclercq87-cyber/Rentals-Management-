@@ -26,11 +26,12 @@ export function createSchema(db: DatabaseSync): void {
       agent_split_pct REAL NOT NULL DEFAULT 60.0,
       monthly_target REAL NOT NULL DEFAULT 15000.0,
       ffc_expiry_date TEXT NOT NULL DEFAULT '2026-12-31',
+      agency_id INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS agency_settings (
-      id INTEGER PRIMARY KEY CHECK(id = 1),
+      id INTEGER PRIMARY KEY,
       agency_name TEXT NOT NULL DEFAULT 'PropPulse Property Management (Pty) Ltd',
       trading_as TEXT NOT NULL DEFAULT 'PropPulse SA',
       ppra_ffc_number TEXT NOT NULL DEFAULT 'FFC-2026-88412',
@@ -50,6 +51,7 @@ export function createSchema(db: DatabaseSync): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       landlord_id INTEGER NOT NULL REFERENCES users(id),
       assigned_agent_id INTEGER REFERENCES users(id),
+      agency_id INTEGER NOT NULL DEFAULT 1,
       name TEXT NOT NULL,
       category TEXT NOT NULL CHECK(category IN ('Residential', 'Commercial', 'Mixed-Use')),
       street_address TEXT NOT NULL,
@@ -297,6 +299,7 @@ export function createSchema(db: DatabaseSync): void {
       preferred_area TEXT NOT NULL DEFAULT '',
       desired_move_in TEXT NOT NULL DEFAULT '',
       preferred_unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      agency_id INTEGER NOT NULL DEFAULT 1,
       next_follow_up TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -420,6 +423,7 @@ export function createSchema(db: DatabaseSync): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       uploaded_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       uploaded_by_name TEXT NOT NULL DEFAULT 'Pieter van Zyl',
+      agency_id INTEGER NOT NULL DEFAULT 1,
       title TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'Lease & Mandate',
       audience TEXT NOT NULL DEFAULT 'All Agents',

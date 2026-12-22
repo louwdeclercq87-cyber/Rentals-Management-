@@ -36,11 +36,12 @@ function createSchema(db) {
       agent_split_pct REAL NOT NULL DEFAULT 60.0,
       monthly_target REAL NOT NULL DEFAULT 15000.0,
       ffc_expiry_date TEXT NOT NULL DEFAULT '2026-12-31',
+      agency_id INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS agency_settings (
-      id INTEGER PRIMARY KEY CHECK(id = 1),
+      id INTEGER PRIMARY KEY,
       agency_name TEXT NOT NULL DEFAULT 'PropPulse Property Management (Pty) Ltd',
       trading_as TEXT NOT NULL DEFAULT 'PropPulse SA',
       ppra_ffc_number TEXT NOT NULL DEFAULT 'FFC-2026-88412',
@@ -60,6 +61,7 @@ function createSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       landlord_id INTEGER NOT NULL REFERENCES users(id),
       assigned_agent_id INTEGER REFERENCES users(id),
+      agency_id INTEGER NOT NULL DEFAULT 1,
       name TEXT NOT NULL,
       category TEXT NOT NULL CHECK(category IN ('Residential', 'Commercial', 'Mixed-Use')),
       street_address TEXT NOT NULL,
@@ -307,6 +309,7 @@ function createSchema(db) {
       preferred_area TEXT NOT NULL DEFAULT '',
       desired_move_in TEXT NOT NULL DEFAULT '',
       preferred_unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+      agency_id INTEGER NOT NULL DEFAULT 1,
       next_follow_up TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -430,6 +433,7 @@ function createSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       uploaded_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       uploaded_by_name TEXT NOT NULL DEFAULT 'Pieter van Zyl',
+      agency_id INTEGER NOT NULL DEFAULT 1,
       title TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'Lease & Mandate',
       audience TEXT NOT NULL DEFAULT 'All Agents',
@@ -1504,6 +1508,7 @@ function seedDatabase(db) {
   balanceAgentPropertyAssignments(db);
   seedVerifiedDemoLandlord(db);
   seedVerifiedDemoTenant(db);
+  seedSeeffHermanusAgency(db);
 }
 function seedAgencyPortal(db) {
   const settingsRow = db.prepare("SELECT COUNT(*) AS c FROM agency_settings").get();
@@ -2686,6 +2691,60 @@ function seedVerifiedDemoTenant(db) {
     insertForm.run(liam.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
   }
 }
+function seedSeeffHermanusAgency(db) {
+  const existingSettings = db.prepare("SELECT id FROM agency_settings WHERE id = 2").get();
+  if (!existingSettings) {
+    db.prepare(`
+      INSERT INTO agency_settings (
+        id, agency_name, trading_as, ppra_ffc_number, ppra_ffc_expiry, vat_number,
+        trust_bank_name, trust_account_number, default_commission_pct, default_escalation_pct,
+        default_auto_approve_limit, headquarters, principal_email
+      ) VALUES (
+        2, 'Seeff Properties Hermanus (Pty) Ltd', 'Seeff Hermanus', 'FFC-2026-SEEFF-HM', '2027-12-31',
+        '', 'First National Bank (FNB)', 'Pending Trust Setup', 8.5, 8.0, 2500.0,
+        'Hermanus, Overberg, Western Cape', 'principal@seeffhermanus.co.za'
+      )
+    `).run();
+  }
+  const existingPrincipal = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'principal@seeffhermanus.co.za'").get();
+  if (!existingPrincipal) {
+    db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+        branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+      ) VALUES (
+        'agency', 'Seeff Hermanus Principal', 'principal@seeffhermanus.co.za', 'demo123', '+27 28 312 1110',
+        'FFC-2026-SEEFF-HM', 'Verified', 'SH', 'Seeff Hermanus', '', 'FNB', '', 8.5, 2500,
+        'Hermanus', 100.0, 0, '2027-12-31', 2
+      )
+    `).run();
+  }
+  const seeffAgents = [
+    { name: "Chant\xE9 Louw", email: "chante@seeffhermanus.co.za", phone: "+27 82 610 2101", ffc: "FFC-2026-HM-01", initials: "CL" },
+    { name: "Francois Botha", email: "francois@seeffhermanus.co.za", phone: "+27 82 610 2102", ffc: "FFC-2026-HM-02", initials: "FB" },
+    { name: "Zanele Dlamini", email: "zanele@seeffhermanus.co.za", phone: "+27 82 610 2103", ffc: "FFC-2026-HM-03", initials: "ZD" },
+    { name: "Johan Visser", email: "johan@seeffhermanus.co.za", phone: "+27 82 610 2104", ffc: "FFC-2026-HM-04", initials: "JV" },
+    { name: "Mariska Nel", email: "mariska@seeffhermanus.co.za", phone: "+27 82 610 2105", ffc: "FFC-2026-HM-05", initials: "MN" }
+  ];
+  const checkAgent = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)");
+  const insertAgent = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+      branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+    ) VALUES (
+      'agent', ?, ?, 'demo123', ?, ?, 'Verified', ?,
+      'Seeff Hermanus', '', 'FNB', '', 8.5, 2500,
+      'Hermanus', 60.0, 15000, '2027-12-31', 2
+    )
+  `);
+  for (const ag of seeffAgents) {
+    if (!checkAgent.get(ag.email)) {
+      insertAgent.run(ag.name, ag.email, ag.phone, ag.ffc, ag.initials);
+    }
+  }
+}
 
 // server/db.ts
 var DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : process.env.VERCEL ? path.join(os.tmpdir(), "proppulse-data") : path.resolve(process.cwd(), "data");
@@ -2847,6 +2906,39 @@ function migrateFormsGoogleDrive(db) {
     db.exec("ALTER TABLE landlord_onboarding_forms ADD COLUMN assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL;");
   }
 }
+function migrateMultiAgency(db) {
+  const tablesToCheck = ["users", "properties", "leads", "agency_forms"];
+  for (const tbl of tablesToCheck) {
+    const cols = db.prepare(`PRAGMA table_info(${tbl})`).all();
+    if (cols.length > 0 && !cols.some((c) => c.name === "agency_id")) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN agency_id INTEGER NOT NULL DEFAULT 1;`);
+    }
+  }
+  const ddl = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agency_settings'").get();
+  if (ddl?.sql && ddl.sql.includes("CHECK(id = 1)")) {
+    db.exec(`
+      CREATE TABLE agency_settings_new (
+        id INTEGER PRIMARY KEY,
+        agency_name TEXT NOT NULL DEFAULT 'PropPulse Property Management (Pty) Ltd',
+        trading_as TEXT NOT NULL DEFAULT 'PropPulse SA',
+        ppra_ffc_number TEXT NOT NULL DEFAULT 'FFC-2026-88412',
+        ppra_ffc_expiry TEXT NOT NULL DEFAULT '2026-12-31',
+        vat_number TEXT NOT NULL DEFAULT '4091827364',
+        trust_bank_name TEXT NOT NULL DEFAULT 'First National Bank (FNB)',
+        trust_account_number TEXT NOT NULL DEFAULT '6289-4410-7741 (Sec 54 Trust)',
+        default_commission_pct REAL NOT NULL DEFAULT 8.5,
+        default_escalation_pct REAL NOT NULL DEFAULT 8.0,
+        default_auto_approve_limit REAL NOT NULL DEFAULT 2500.0,
+        headquarters TEXT NOT NULL DEFAULT 'Cape Town & Johannesburg',
+        principal_email TEXT NOT NULL DEFAULT 'pieter@proppulse.co.za',
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO agency_settings_new SELECT * FROM agency_settings;
+      DROP TABLE agency_settings;
+      ALTER TABLE agency_settings_new RENAME TO agency_settings;
+    `);
+  }
+}
 function initDb() {
   const db = getDb();
   createSchema(db);
@@ -2854,6 +2946,7 @@ function initDb() {
   migrateLeadsAndViewings(db);
   migrateViewingApplicationLinks(db);
   migrateFormsGoogleDrive(db);
+  migrateMultiAgency(db);
   const countRow = db.prepare("SELECT COUNT(*) AS count FROM users").get();
   if (countRow.count === 0) {
     seedDatabase(db);
@@ -2869,6 +2962,7 @@ function initDb() {
     balanceAgentPropertyAssignments(db);
     seedVerifiedDemoLandlord(db);
     seedVerifiedDemoTenant(db);
+    seedSeeffHermanusAgency(db);
     migrateViewingApplicationLinks(db);
   }
   return db;
@@ -2931,7 +3025,7 @@ function attachUser(req, res, next) {
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
            maintenance_auto_approve_limit, employer_or_business, monthly_net_income,
            emergency_contact_name, emergency_contact_phone, branch, agent_split_pct,
-           monthly_target, ffc_expiry_date
+           monthly_target, ffc_expiry_date, COALESCE(agency_id, 1) AS agency_id
     FROM users WHERE id = ?
   `).get(userId);
   if (!user) {
@@ -2958,9 +3052,9 @@ var authRouter = Router();
 authRouter.get("/personas", (_req, res) => {
   const db = getDb();
   const users = db.prepare(`
-    SELECT u.id, u.role, u.name, u.email, u.avatar_initials, u.entity_name, u.phone,
+    SELECT u.id, u.role, u.name, u.email, u.avatar_initials, u.entity_name, u.phone, u.branch, COALESCE(u.agency_id, 1) AS agency_id,
       CASE
-        WHEN u.role = 'agency' THEN (SELECT COUNT(*) FROM properties)
+        WHEN u.role = 'agency' THEN (SELECT COUNT(*) FROM properties p WHERE p.agency_id = COALESCE(u.agency_id, 1))
         WHEN u.role = 'agent' THEN (SELECT COUNT(*) FROM properties p WHERE p.assigned_agent_id = u.id)
         ELSE (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id)
       END AS property_count,
@@ -3007,7 +3101,7 @@ authRouter.post("/login", (req, res) => {
     SELECT id, role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
            maintenance_auto_approve_limit, employer_or_business, monthly_net_income,
-           emergency_contact_name, emergency_contact_phone
+           emergency_contact_name, emergency_contact_phone, branch, COALESCE(agency_id, 1) AS agency_id
     FROM users WHERE LOWER(email) = LOWER(?)
   `).get(email.trim());
   if (!user || user.password !== password) {
@@ -3039,13 +3133,47 @@ authRouter.get("/me", attachUser, (req, res) => {
   let pendingLandlordVerifications = 0;
   let pendingTenantVerifications = 0;
   if (user.role === "agency") {
-    unreadMessages = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0").get().c);
-    pendingMaintenanceApprovals = Number(db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get().c);
-    unpaidInvoices = Number(db.prepare("SELECT COUNT(*) AS c FROM invoices WHERE status IN ('Unpaid', 'Overdue', 'Partially Paid')").get().c);
-    unsignedInspections = Number(db.prepare("SELECT COUNT(*) AS c FROM inspections WHERE status IN ('Scheduled', 'Awaiting Tenant Sign-Off')").get().c);
-    pendingApplications = Number(db.prepare("SELECT COUNT(*) AS c FROM applications WHERE stage NOT IN ('Onboarded', 'Declined')").get().c);
-    activeLeads = Number(db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status NOT IN ('Converted', 'Cold / Lost')").get().c);
-    upcomingViewings = Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings WHERE status = 'Scheduled'").get().c);
+    const aid = user.agency_id || 1;
+    unreadMessages = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM messages m
+      LEFT JOIN properties p ON p.id = m.property_id
+      LEFT JOIN users pu ON pu.id = m.participant_user_id
+      WHERE m.is_read_by_agent = 0 AND COALESCE(p.agency_id, pu.agency_id, 1) = ?
+    `).get(aid).c);
+    pendingMaintenanceApprovals = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM maintenance_tickets mt
+      JOIN units u ON u.id = mt.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.agency_id = ? AND mt.status IN ('Reported', 'Pending Landlord Approval')
+    `).get(aid).c);
+    unpaidInvoices = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM invoices i
+      JOIN leases l ON l.id = i.lease_id
+      JOIN units u ON u.id = l.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.agency_id = ? AND i.status IN ('Unpaid', 'Overdue', 'Partially Paid')
+    `).get(aid).c);
+    unsignedInspections = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM inspections i
+      JOIN units u ON u.id = i.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.agency_id = ? AND i.status IN ('Scheduled', 'Awaiting Tenant Sign-Off')
+    `).get(aid).c);
+    pendingApplications = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM applications a
+      JOIN units u ON u.id = a.unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE p.agency_id = ? AND a.stage NOT IN ('Onboarded', 'Declined')
+    `).get(aid).c);
+    activeLeads = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM leads
+      WHERE agency_id = ? AND status NOT IN ('Converted', 'Cold / Lost')
+    `).get(aid).c);
+    upcomingViewings = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM property_viewings pv
+      JOIN properties p ON p.id = pv.property_id
+      WHERE p.agency_id = ? AND pv.status = 'Scheduled'
+    `).get(aid).c);
   } else if (user.role === "agent") {
     unreadMessages = Number(db.prepare(`
       SELECT COUNT(*) AS c FROM messages m
@@ -3470,8 +3598,9 @@ propertiesRouter.get("/", (req, res) => {
       SELECT p.*, u.name AS landlord_name, u.entity_name AS landlord_entity, u.email AS landlord_email, u.phone AS landlord_phone
       FROM properties p
       JOIN users u ON u.id = p.landlord_id
+      WHERE p.agency_id = ?
       ORDER BY p.name ASC
-    `).all();
+    `).all(user.agency_id || 1);
   } else if (user.role === "agent") {
     properties = db.prepare(`
       SELECT p.*, u.name AS landlord_name, u.entity_name AS landlord_entity, u.email AS landlord_email, u.phone AS landlord_phone
@@ -3704,16 +3833,18 @@ propertiesRouter.post("/", requireRole("agent"), (req, res) => {
     return;
   }
   const db = getDb();
+  const agencyId = req.currentUser.agency_id || 1;
   const assignedAgentId = req.currentUser.role === "agent" ? req.currentUser.id : req.body.assigned_agent_id ? Number(req.body.assigned_agent_id) : null;
   const result = db.prepare(`
     INSERT INTO properties (
-      landlord_id, assigned_agent_id, name, category, street_address, suburb, city, province,
+      landlord_id, assigned_agent_id, agency_id, name, category, street_address, suburb, city, province,
       postal_code, municipal_account_ref, body_corporate_name, monthly_levy_estimate,
       commission_pct, access_notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     Number(landlord_id),
     assignedAgentId,
+    agencyId,
     String(name),
     String(category || "Residential"),
     String(street_address),
@@ -4410,7 +4541,10 @@ financialsRouter.get("/invoices", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "tenant") {
@@ -4442,7 +4576,15 @@ financialsRouter.get("/invoices", (req, res) => {
         JOIN properties p ON p.id = un.property_id
         WHERE p.assigned_agent_id = ?
         ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100
-      `).all(user.id) : db.prepare("SELECT * FROM payments ORDER BY payment_date DESC, id DESC LIMIT 100").all();
+      `).all(user.id) : db.prepare(`
+        SELECT pay.* FROM payments pay
+        JOIN invoices i ON i.id = pay.invoice_id
+        JOIN leases l ON l.id = i.lease_id
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ?
+        ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100
+      `).all(user.agency_id || 1);
   res.json({ invoices, payments });
 });
 financialsRouter.post("/invoices", requireRole("agent"), (req, res) => {
@@ -4632,7 +4774,7 @@ financialsRouter.post("/invoices/:id/arrears-notice", requireRole("agent"), (req
 financialsRouter.get("/statements", requireRole("agent", "landlord"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
-  const where = user.role === "landlord" ? "WHERE ls.landlord_id = ?" : user.role === "agent" ? "WHERE ls.landlord_id IN (SELECT DISTINCT landlord_id FROM properties WHERE assigned_agent_id = ?)" : "";
+  const where = user.role === "landlord" ? "WHERE ls.landlord_id = ?" : user.role === "agent" ? "WHERE ls.landlord_id IN (SELECT DISTINCT landlord_id FROM properties WHERE assigned_agent_id = ?)" : "WHERE u.agency_id = ?";
   const sql = `
     SELECT ls.*, u.name AS landlord_name, u.entity_name, u.bank_name, u.bank_account_masked, u.commission_pct
     FROM landlord_statements ls
@@ -4640,7 +4782,7 @@ financialsRouter.get("/statements", requireRole("agent", "landlord"), (req, res)
     ${where}
     ORDER BY ls.billing_period DESC, ls.id DESC
   `;
-  const statements = user.role === "landlord" || user.role === "agent" ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const statements = user.role === "landlord" || user.role === "agent" ? db.prepare(sql).all(user.id) : db.prepare(sql).all(user.agency_id || 1);
   res.json({ statements });
 });
 financialsRouter.post("/statements/generate", requireRole("agent"), (req, res) => {
@@ -5052,10 +5194,10 @@ communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l WHERE l.landlord_id = u.id AND l.status != 'Ended') AS active_rent_roll
       FROM users u
-      WHERE u.role = 'landlord'
+      WHERE u.role = 'landlord' AND u.agency_id = ?
       ORDER BY u.name ASC
     `;
-  const landlords = user.role === "agent" ? db.prepare(landlordsSql).all(user.id, user.id, user.id, user.id) : db.prepare(landlordsSql).all();
+  const landlords = user.role === "agent" ? db.prepare(landlordsSql).all(user.id, user.id, user.id, user.id) : db.prepare(landlordsSql).all(user.agency_id || 1);
   const tenantsSql = user.role === "agent" ? `
       SELECT u.*,
         (SELECT p.name || ' \u2014 ' || un.unit_number FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS current_unit,
@@ -5078,10 +5220,10 @@ communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
         (SELECT l.end_date FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS lease_end_date,
         (SELECT COALESCE(SUM(i.total_amount - i.amount_paid), 0) FROM invoices i WHERE i.tenant_id = u.id) AS account_balance
       FROM users u
-      WHERE u.role = 'tenant'
+      WHERE u.role = 'tenant' AND u.agency_id = ?
       ORDER BY u.name ASC
     `;
-  const tenants = user.role === "agent" ? db.prepare(tenantsSql).all(user.id, user.id, user.id, user.id) : db.prepare(tenantsSql).all();
+  const tenants = user.role === "agent" ? db.prepare(tenantsSql).all(user.id, user.id, user.id, user.id) : db.prepare(tenantsSql).all(user.agency_id || 1);
   res.json({ landlords, tenants });
 });
 communicationsRouter.post("/people", requireRole("agent"), (req, res) => {
@@ -5109,12 +5251,13 @@ communicationsRouter.post("/people", requireRole("agent"), (req, res) => {
   }
   const initials = String(name).trim().split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase() || "PP";
   const db = getDb();
+  const agencyId = req.currentUser.agency_id || 1;
   const result = db.prepare(`
     INSERT INTO users (
       role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
       entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
-      employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone
-    ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone, agency_id
+    ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(role),
     String(name),
@@ -5132,13 +5275,15 @@ communicationsRouter.post("/people", requireRole("agent"), (req, res) => {
     String(employer_or_business || ""),
     Number(monthly_net_income || 0),
     String(emergency_contact_name || ""),
-    String(emergency_contact_phone || "")
+    String(emergency_contact_phone || ""),
+    agencyId
   );
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
 communicationsRouter.get("/", (req, res) => {
   const user = req.currentUser;
   const db = getDb();
+  const aid = user.agency_id || 1;
   let messages = [];
   if (user.role === "agency") {
     messages = db.prepare(`
@@ -5150,8 +5295,9 @@ communicationsRouter.get("/", (req, res) => {
       JOIN users s ON s.id = m.sender_user_id
       JOIN users part ON part.id = m.participant_user_id
       LEFT JOIN properties p ON p.id = m.property_id
+      WHERE COALESCE(p.agency_id, part.agency_id, s.agency_id, 1) = ?
       ORDER BY m.created_at ASC
-    `).all();
+    `).all(aid);
   } else if (user.role === "agent") {
     messages = db.prepare(`
       SELECT m.*,
@@ -5185,16 +5331,17 @@ communicationsRouter.get("/", (req, res) => {
       SELECT a.*, p.name AS property_name
       FROM announcements a
       LEFT JOIN properties p ON p.id = a.property_id
+      WHERE COALESCE(p.agency_id, 1) = ?
       ORDER BY a.created_at DESC
-    `).all();
+    `).all(aid);
   } else if (user.role === "agent") {
     announcements = db.prepare(`
       SELECT a.*, p.name AS property_name
       FROM announcements a
       LEFT JOIN properties p ON p.id = a.property_id
-      WHERE a.property_id IS NULL OR p.assigned_agent_id = ?
+      WHERE (a.property_id IS NULL AND ? = 1) OR p.assigned_agent_id = ?
       ORDER BY a.created_at DESC
-    `).all(user.id);
+    `).all(aid, user.id);
   } else if (user.role === "landlord") {
     announcements = db.prepare(`
       SELECT a.*, p.name AS property_name
@@ -5223,17 +5370,21 @@ communicationsRouter.get("/", (req, res) => {
       FROM documents d
       LEFT JOIN properties p ON p.id = d.property_id
       LEFT JOIN leases l ON l.id = d.lease_id
+      LEFT JOIN users ow ON ow.id = d.owner_user_id
+      WHERE COALESCE(p.agency_id, ow.agency_id, 1) = ?
       ORDER BY d.uploaded_at DESC
-    `).all();
+    `).all(aid);
   } else if (user.role === "agent") {
     documents = db.prepare(`
       SELECT d.*, p.name AS property_name, l.lease_code
       FROM documents d
       LEFT JOIN properties p ON p.id = d.property_id
       LEFT JOIN leases l ON l.id = d.lease_id
-      WHERE d.property_id IS NULL OR p.assigned_agent_id = ?
+      LEFT JOIN users ow ON ow.id = d.owner_user_id
+      WHERE COALESCE(p.agency_id, ow.agency_id, 1) = ?
+        AND (d.property_id IS NULL OR p.assigned_agent_id = ?)
       ORDER BY d.uploaded_at DESC
-    `).all(user.id);
+    `).all(aid, user.id);
   } else if (user.role === "landlord") {
     documents = db.prepare(`
       SELECT d.*, p.name AS property_name, l.lease_code
@@ -5373,7 +5524,7 @@ leadsRouter.get("/", requireRole("agent"), (req, res) => {
         JOIN properties p2 ON p2.id = pv2.property_id
         WHERE pv2.lead_id = ld.id AND p2.assigned_agent_id = ?
       )
-    )` : ""}
+    )` : "WHERE ld.agency_id = ?"}
     ORDER BY
       CASE ld.temperature WHEN 'Hot' THEN 1 WHEN 'Warm' THEN 2 ELSE 3 END,
       CASE ld.status
@@ -5387,7 +5538,7 @@ leadsRouter.get("/", requireRole("agent"), (req, res) => {
       END,
       ld.created_at DESC
   `;
-  const leads = user.role === "agent" ? db.prepare(leadsSql).all(user.id, user.id) : db.prepare(leadsSql).all();
+  const leads = user.role === "agent" ? db.prepare(leadsSql).all(user.id, user.id) : db.prepare(leadsSql).all(user.agency_id || 1);
   const viewingsSql = `
     SELECT pv.*,
            COALESCE(ld.full_name, pv.prospect_name) AS lead_name,
@@ -5412,10 +5563,10 @@ leadsRouter.get("/", requireRole("agent"), (req, res) => {
     JOIN properties p ON p.id = pv.property_id
     LEFT JOIN units un ON un.id = pv.unit_id
     LEFT JOIN applications app ON app.id = pv.application_id
-    ${user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : ""}
+    ${user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "WHERE p.agency_id = ?"}
     ORDER BY pv.viewing_date DESC, pv.id DESC
   `;
-  const viewings = user.role === "agent" ? db.prepare(viewingsSql).all(user.id) : db.prepare(viewingsSql).all();
+  const viewings = user.role === "agent" ? db.prepare(viewingsSql).all(user.id) : db.prepare(viewingsSql).all(user.agency_id || 1);
   const shownMap = /* @__PURE__ */ new Map();
   const leadAppMap = /* @__PURE__ */ new Map();
   for (const v of viewings) {
@@ -5502,11 +5653,12 @@ leadsRouter.post("/", requireRole("agent"), (req, res) => {
   const unitId = preferred_unit_id ? Number(preferred_unit_id) : null;
   const resolvedTemp = temperature === "Hot" || temperature === "Cold" ? String(temperature) : "Warm";
   const resolvedStatus = log_initial_viewing ? initial_viewing_status === "Attended" ? resolvedTemp === "Cold" ? "Cold / Lost" : "Shown Property" : "Viewing Scheduled" : String(status || (resolvedTemp === "Cold" ? "Cold / Lost" : "New Lead"));
+  const agencyId = req.currentUser.agency_id || 1;
   const result = db.prepare(`
     INSERT INTO leads (
       full_name, email, phone, source, status, temperature, budget_min, budget_max,
-      preferred_area, desired_move_in, preferred_unit_id, next_follow_up, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      preferred_area, desired_move_in, preferred_unit_id, agency_id, next_follow_up, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(full_name),
     String(email || ""),
@@ -5519,6 +5671,7 @@ leadsRouter.post("/", requireRole("agent"), (req, res) => {
     String(preferred_area || ""),
     String(desired_move_in || ""),
     unitId,
+    agencyId,
     String(next_follow_up || ""),
     String(notes || "")
   );
@@ -6075,54 +6228,78 @@ leadsRouter.get("/calendar.ics", (_req, res) => {
 // server/routes/agency.ts
 import { Router as Router11 } from "express";
 var agencyRouter = Router11();
-agencyRouter.get("/overview", requireRole("agency"), (_req, res) => {
+agencyRouter.get("/overview", requireRole("agency"), (req, res) => {
   const db = getDb();
-  const settings = db.prepare("SELECT * FROM agency_settings WHERE id = 1").get();
+  const agencyId = req.currentUser.agency_id || 1;
+  const settings = db.prepare("SELECT * FROM agency_settings WHERE id = ?").get(agencyId) || db.prepare("SELECT * FROM agency_settings WHERE id = 1").get();
   const unitStats = db.prepare(`
     SELECT
       COUNT(*) AS total_units,
-      SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) AS occupied_units
-    FROM units
-  `).get();
-  const propCount = Number(db.prepare("SELECT COUNT(*) AS c FROM properties").get().c);
-  const landlordCount = Number(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'landlord'").get().c);
-  const tenantCount = Number(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'tenant'").get().c);
-  const activeRentRoll = Number(db.prepare("SELECT COALESCE(SUM(monthly_rent), 0) AS s FROM leases WHERE status != 'Ended'").get().s);
+      SUM(CASE WHEN un.status = 'Occupied' THEN 1 ELSE 0 END) AS occupied_units
+    FROM units un
+    JOIN properties p ON p.id = un.property_id
+    WHERE p.agency_id = ?
+  `).get(agencyId);
+  const propCount = Number(db.prepare("SELECT COUNT(*) AS c FROM properties WHERE agency_id = ?").get(agencyId).c);
+  const landlordCount = Number(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'landlord' AND agency_id = ?").get(agencyId).c);
+  const tenantCount = Number(db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'tenant' AND agency_id = ?").get(agencyId).c);
+  const activeRentRoll = Number(db.prepare(`
+    SELECT COALESCE(SUM(l.monthly_rent), 0) AS s
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE l.status != 'Ended' AND p.agency_id = ?
+  `).get(agencyId).s);
   const decFinancials = db.prepare(`
     SELECT
-      COALESCE(SUM(total_amount), 0) AS billed,
-      COALESCE(SUM(amount_paid), 0) AS collected
-    FROM invoices WHERE billing_period = '2026-12'
-  `).get();
+      COALESCE(SUM(i.total_amount), 0) AS billed,
+      COALESCE(SUM(i.amount_paid), 0) AS collected
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE i.billing_period = '2026-12' AND p.agency_id = ?
+  `).get(agencyId);
   const arrearsTotal = Number(db.prepare(`
-    SELECT COALESCE(SUM(total_amount - amount_paid), 0) AS s
-    FROM invoices WHERE status IN ('Overdue', 'Partially Paid') AND (total_amount - amount_paid) > 0
-  `).get().s);
+    SELECT COALESCE(SUM(i.total_amount - i.amount_paid), 0) AS s
+    FROM invoices i
+    JOIN leases l ON l.id = i.lease_id
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE i.status IN ('Overdue', 'Partially Paid') AND (i.total_amount - i.amount_paid) > 0 AND p.agency_id = ?
+  `).get(agencyId).s);
   const trustRow = db.prepare(`
     SELECT
-      COALESCE(SUM(deposit_principal), 0) AS principal,
-      COALESCE(SUM(deposit_interest_accrued), 0) AS interest
-    FROM leases WHERE status != 'Ended'
-  `).get();
+      COALESCE(SUM(l.deposit_principal), 0) AS principal,
+      COALESCE(SUM(l.deposit_interest_accrued), 0) AS interest
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE l.status != 'Ended' AND p.agency_id = ?
+  `).get(agencyId);
   const decCommission = db.prepare(`
     SELECT
-      COALESCE(SUM(management_fee_excl_vat), 0) AS fee_excl_vat,
-      COALESCE(SUM(vat_on_fee), 0) AS vat_on_fee,
-      COALESCE(SUM(net_payout), 0) AS landlord_net_payout
-    FROM landlord_statements WHERE billing_period = '2026-12'
-  `).get();
+      COALESCE(SUM(ls.management_fee_excl_vat), 0) AS fee_excl_vat,
+      COALESCE(SUM(ls.vat_on_fee), 0) AS vat_on_fee,
+      COALESCE(SUM(ls.net_payout), 0) AS landlord_net_payout
+    FROM landlord_statements ls
+    JOIN users ld ON ld.id = ls.landlord_id
+    WHERE ls.billing_period = '2026-12' AND ld.agency_id = ?
+  `).get(agencyId);
   const revenueTrend = db.prepare(`
     SELECT
-      billing_period AS period,
-      ROUND(SUM(gross_collected), 2) AS gross_collected,
-      ROUND(SUM(management_fee_excl_vat), 2) AS agency_fee_excl_vat,
-      ROUND(SUM(management_fee_excl_vat + vat_on_fee), 2) AS agency_fee_incl_vat,
-      ROUND(SUM(net_payout), 2) AS landlord_payouts
-    FROM landlord_statements
-    GROUP BY billing_period
-    ORDER BY billing_period ASC
+      ls.billing_period AS period,
+      ROUND(SUM(ls.gross_collected), 2) AS gross_collected,
+      ROUND(SUM(ls.management_fee_excl_vat), 2) AS agency_fee_excl_vat,
+      ROUND(SUM(ls.management_fee_excl_vat + ls.vat_on_fee), 2) AS agency_fee_incl_vat,
+      ROUND(SUM(ls.net_payout), 2) AS landlord_payouts
+    FROM landlord_statements ls
+    JOIN users ld ON ld.id = ls.landlord_id
+    WHERE ld.agency_id = ?
+    GROUP BY ls.billing_period
+    ORDER BY ls.billing_period ASC
     LIMIT 6
-  `).all();
+  `).all(agencyId);
   const agentsRaw = db.prepare(`
     SELECT u.id, u.name, u.email, u.phone, u.id_or_reg_number AS ffc_number, u.avatar_initials,
            u.branch, u.agent_split_pct, u.monthly_target, u.ffc_expiry_date,
@@ -6131,11 +6308,11 @@ agencyRouter.get("/overview", requireRole("agency"), (_req, res) => {
            (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND un.status = 'Occupied') AS occupied_units,
            (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND l.status != 'Ended') AS managed_rent_roll,
            (SELECT COALESCE(SUM(l.monthly_rent * (p.commission_pct / 100.0)), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = u.id AND l.status != 'Ended') AS gross_monthly_commission,
-           (SELECT COUNT(*) FROM property_viewings pv WHERE LOWER(pv.agent_name) = LOWER(u.name) AND pv.status = 'Attended') AS showings_completed
+           (SELECT COUNT(*) FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = u.id AND pv.status = 'Attended') AS showings_completed
     FROM users u
-    WHERE u.role = 'agent'
+    WHERE u.role = 'agent' AND u.agency_id = ?
     ORDER BY managed_rent_roll DESC, u.name ASC
-  `).all();
+  `).all(agencyId);
   const agents = agentsRaw.map((a) => {
     const grossComm = Math.round(Number(a.gross_monthly_commission || 0) * 100) / 100;
     const splitPct = Number(a.agent_split_pct || 60);
@@ -6163,8 +6340,9 @@ agencyRouter.get("/overview", requireRole("agency"), (_req, res) => {
     FROM properties p
     JOIN users ld ON ld.id = p.landlord_id
     LEFT JOIN users ag ON ag.id = p.assigned_agent_id
+    WHERE p.agency_id = ?
     ORDER BY p.name ASC
-  `).all();
+  `).all(agencyId);
   const trustLedger = db.prepare(`
     SELECT l.id, l.lease_code, l.trust_account_ref, l.deposit_principal, l.deposit_interest_rate,
            l.deposit_interest_accrued, l.start_date, l.end_date, l.status,
@@ -6174,16 +6352,16 @@ agencyRouter.get("/overview", requireRole("agency"), (_req, res) => {
     JOIN properties p ON p.id = un.property_id
     JOIN users t ON t.id = l.tenant_id
     JOIN users ld ON ld.id = l.landlord_id
-    WHERE l.status != 'Ended'
+    WHERE l.status != 'Ended' AND p.agency_id = ?
     ORDER BY l.deposit_principal DESC
-  `).all();
+  `).all(agencyId);
   const cocRisks = db.prepare(`
     SELECT c.id, c.cert_type, c.certificate_number, c.expiry_date, c.status, p.name AS property_name, p.city
     FROM compliance_certificates c
     JOIN properties p ON p.id = c.property_id
-    WHERE c.status IN ('Expired', 'Expiring Soon')
+    WHERE c.status IN ('Expired', 'Expiring Soon') AND p.agency_id = ?
     ORDER BY c.expiry_date ASC
-  `).all();
+  `).all(agencyId);
   const ffcRisks = agents.filter((a) => String(a.ffc_expiry_date || "") <= "2027-01-31").map((a) => ({
     agent_id: a.id,
     agent_name: a.name,
@@ -6196,10 +6374,11 @@ agencyRouter.get("/overview", requireRole("agency"), (_req, res) => {
       COUNT(*) AS total_leads,
       SUM(CASE WHEN temperature = 'Hot' THEN 1 ELSE 0 END) AS hot_leads,
       SUM(CASE WHEN temperature = 'Cold' THEN 1 ELSE 0 END) AS cold_leads,
-      (SELECT COUNT(*) FROM property_viewings WHERE status = 'Scheduled') AS upcoming_viewings,
-      (SELECT COUNT(*) FROM property_viewings WHERE status = 'Attended') AS completed_viewings
+      (SELECT COUNT(*) FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE pv.status = 'Scheduled' AND p.agency_id = ?) AS upcoming_viewings,
+      (SELECT COUNT(*) FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE pv.status = 'Attended' AND p.agency_id = ?) AS completed_viewings
     FROM leads
-  `).get();
+    WHERE agency_id = ?
+  `).get(agencyId, agencyId, agencyId);
   res.json({
     settings,
     kpis: {
@@ -6239,24 +6418,27 @@ agencyRouter.post("/agents", requireRole("agency"), (req, res) => {
     res.status(400).json({ error: "Agent name and email are required" });
     return;
   }
+  const agencyId = req.currentUser.agency_id || 1;
+  const agencyEntity = req.currentUser.entity_name || "PropPulse SA";
   const initials = String(name).trim().split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase() || "AG";
   const db = getDb();
   const result = db.prepare(`
     INSERT INTO users (
       role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
-      entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date
-    ) VALUES ('agent', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?, ?, ?, ?)
+      entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+    ) VALUES ('agent', ?, ?, 'demo123', ?, ?, 'Verified', ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(name),
     String(email),
     String(phone || ""),
     String(ffc_number || `FFC-2026-${Math.floor(1e4 + Math.random() * 89999)}`),
     initials,
-    `PropPulse ${String(branch || "Cape Town")} Branch`,
-    String(branch || "Cape Town"),
+    agencyEntity,
+    String(branch || req.currentUser.branch || "Cape Town"),
     Number(agent_split_pct || 60),
     Number(monthly_target || 1e4),
-    String(ffc_expiry_date || "2027-12-31")
+    String(ffc_expiry_date || "2027-12-31"),
+    agencyId
   );
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
@@ -6310,6 +6492,7 @@ agencyRouter.put("/settings", requireRole("agency"), (req, res) => {
     headquarters,
     principal_email
   } = req.body;
+  const agencyId = req.currentUser.agency_id || 1;
   const db = getDb();
   db.prepare(`
     UPDATE agency_settings
@@ -6326,7 +6509,7 @@ agencyRouter.put("/settings", requireRole("agency"), (req, res) => {
         headquarters = COALESCE(?, headquarters),
         principal_email = COALESCE(?, principal_email),
         updated_at = datetime('now')
-    WHERE id = 1
+    WHERE id = ?
   `).run(
     agency_name !== void 0 ? String(agency_name) : null,
     trading_as !== void 0 ? String(trading_as) : null,
@@ -6339,7 +6522,8 @@ agencyRouter.put("/settings", requireRole("agency"), (req, res) => {
     default_escalation_pct !== void 0 ? Number(default_escalation_pct) : null,
     default_auto_approve_limit !== void 0 ? Number(default_auto_approve_limit) : null,
     headquarters !== void 0 ? String(headquarters) : null,
-    principal_email !== void 0 ? String(principal_email) : null
+    principal_email !== void 0 ? String(principal_email) : null,
+    agencyId
   );
   res.json({ ok: true });
 });
@@ -6480,6 +6664,9 @@ workRouter.get("/", requireRole("agent", "agency", "landlord"), (req, res) => {
   } else if (user.role === "agent") {
     where = "WHERE (w.agent_id = ? OR p.assigned_agent_id = ?)";
     params.push(user.id, user.id);
+  } else if (user.role === "agency") {
+    where = "WHERE COALESCE(ag.agency_id, p.agency_id, 1) = ?";
+    params.push(user.agency_id || 1);
   }
   const sql = `
     SELECT w.*,
@@ -6487,6 +6674,7 @@ workRouter.get("/", requireRole("agent", "agency", "landlord"), (req, res) => {
            ld.name AS landlord_name, ld.entity_name AS landlord_entity,
            un.unit_number
     FROM agent_work_logs w
+    LEFT JOIN users ag ON ag.id = w.agent_id
     LEFT JOIN properties p ON p.id = w.property_id
     LEFT JOIN users ld ON ld.id = p.landlord_id
     LEFT JOIN units un ON un.id = w.unit_id
@@ -6498,9 +6686,10 @@ workRouter.get("/", requireRole("agent", "agency", "landlord"), (req, res) => {
   const totalHours = Math.round(logs.reduce((s, l) => s + Number(l.hours_spent || 0), 0) * 10) / 10;
   const featuredCount = logs.filter((l) => Number(l.featured) === 1).length;
   const sharedWithLandlords = logs.filter((l) => Number(l.visible_to_landlord) === 1).length;
-  const completedViewings = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = ? AND pv.status = 'Attended'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings WHERE status = 'Attended'").get().c);
-  const activeLeases = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = ? AND l.status != 'Ended'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM leases WHERE status != 'Ended'").get().c);
-  const publishedPosts = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM marketing_posts mp JOIN properties p ON p.id = mp.property_id WHERE p.assigned_agent_id = ? AND mp.status = 'Published'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM marketing_posts WHERE status = 'Published'").get().c);
+  const aid = user.agency_id || 1;
+  const completedViewings = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.assigned_agent_id = ? AND pv.status = 'Attended'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM property_viewings pv JOIN properties p ON p.id = pv.property_id WHERE p.agency_id = ? AND pv.status = 'Attended'").get(aid).c);
+  const activeLeases = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.assigned_agent_id = ? AND l.status != 'Ended'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE p.agency_id = ? AND l.status != 'Ended'").get(aid).c);
+  const publishedPosts = user.role === "agent" ? Number(db.prepare("SELECT COUNT(*) AS c FROM marketing_posts mp JOIN properties p ON p.id = mp.property_id WHERE p.assigned_agent_id = ? AND mp.status = 'Published'").get(user.id).c) : Number(db.prepare("SELECT COUNT(*) AS c FROM marketing_posts mp JOIN properties p ON p.id = mp.property_id WHERE p.agency_id = ? AND mp.status = 'Published'").get(aid).c);
   res.json({
     logs,
     stats: {
@@ -7071,11 +7260,12 @@ formsRouter.get("/drive-connections", requireRole("agent"), (req, res) => {
     LIMIT 1
   `).get(user.id);
   const agencyConnection = db.prepare(`
-    SELECT * FROM google_drive_connections
-    WHERE scope = 'agency'
-    ORDER BY id DESC
+    SELECT g.* FROM google_drive_connections g
+    JOIN users u ON u.id = g.owner_user_id
+    WHERE g.scope = 'agency' AND COALESCE(u.agency_id, 1) = ?
+    ORDER BY g.id DESC
     LIMIT 1
-  `).get();
+  `).get(user.agency_id || 1);
   res.json({
     personalConnection: personalConnection || null,
     agencyConnection: agencyConnection || null
@@ -7214,15 +7404,15 @@ formsRouter.get("/personal", requireRole("agent"), (req, res) => {
   const landlords = db.prepare(`
     SELECT id, name, email, phone, entity_name
     FROM users
-    WHERE role = 'landlord'
+    WHERE role = 'landlord' AND agency_id = ?
     ORDER BY name ASC
-  `).all();
+  `).all(user.agency_id || 1);
   const tenants = db.prepare(`
     SELECT id, name, email, phone
     FROM users
-    WHERE role = 'tenant'
+    WHERE role = 'tenant' AND agency_id = ?
     ORDER BY name ASC
-  `).all();
+  `).all(user.agency_id || 1);
   res.json({
     forms,
     landlords,
@@ -7326,13 +7516,15 @@ formsRouter.delete("/personal/:id", requireRole("agent"), (req, res) => {
   }
   res.json({ ok: true });
 });
-formsRouter.get("/agency", requireRole("agent"), (_req, res) => {
+formsRouter.get("/agency", requireRole("agent"), (req, res) => {
+  const user = req.currentUser;
   const db = getDb();
   const forms = db.prepare(`
     SELECT *
     FROM agency_forms
+    WHERE agency_id = ?
     ORDER BY is_mandatory DESC, created_at DESC, id DESC
-  `).all();
+  `).all(user.agency_id || 1);
   res.json({ forms });
 });
 formsRouter.post("/agency", requireRole("agency"), (req, res) => {
@@ -7369,13 +7561,14 @@ formsRouter.post("/agency", requireRole("agency"), (req, res) => {
   }
   const result = db.prepare(`
     INSERT INTO agency_forms (
-      uploaded_by_user_id, uploaded_by_name, title, category, audience, version,
+      uploaded_by_user_id, uploaded_by_name, agency_id, title, category, audience, version,
       file_name, file_size, description, form_content, is_mandatory,
       google_drive_url, google_drive_file_id, google_drive_synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     user.id,
     user.name,
+    user.agency_id || 1,
     cleanTitle,
     String(category || "Lease & Mandate").trim(),
     String(audience || "All Agents").trim(),
@@ -7651,9 +7844,9 @@ landlordOnboardingRouter.get("/all", requireRole("agent"), (req, res) => {
         `).all(user.id, user.id) : db.prepare(`
           SELECT id, name, email, phone, entity_name, fica_status
           FROM users
-          WHERE role = 'landlord'
+          WHERE role = 'landlord' AND agency_id = ?
           ORDER BY name ASC
-        `).all();
+        `).all(user.agency_id || 1);
   const items = landlords.map((ll) => {
     const llId = Number(ll.id);
     ensureLandlordForms(llId);
@@ -7980,9 +8173,9 @@ tenantOnboardingRouter.get("/all", requireRole("agent", "agency"), (req, res) =>
     tenants = db.prepare(`
       SELECT id, name, email, phone, fica_status, avatar_initials, employer_or_business, monthly_net_income
       FROM users
-      WHERE role = 'tenant'
+      WHERE role = 'tenant' AND agency_id = ?
       ORDER BY id ASC
-    `).all();
+    `).all(user.agency_id || 1);
   }
   const items = tenants.map((t) => {
     const tId = Number(t.id);

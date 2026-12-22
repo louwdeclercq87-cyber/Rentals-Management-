@@ -11,7 +11,10 @@ financialsRouter.get('/invoices', (req: AuthedRequest, res) => {
 
   let where = '';
   const params: Array<number> = [];
-  if (user.role === 'agent') {
+  if (user.role === 'agency') {
+    where = 'WHERE p.agency_id = ?';
+    params.push(user.agency_id || 1);
+  } else if (user.role === 'agent') {
     where = 'WHERE p.assigned_agent_id = ?';
     params.push(user.id);
   } else if (user.role === 'tenant') {
@@ -49,7 +52,15 @@ financialsRouter.get('/invoices', (req: AuthedRequest, res) => {
         WHERE p.assigned_agent_id = ?
         ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100
       `).all(user.id)
-    : db.prepare('SELECT * FROM payments ORDER BY payment_date DESC, id DESC LIMIT 100').all();
+    : db.prepare(`
+        SELECT pay.* FROM payments pay
+        JOIN invoices i ON i.id = pay.invoice_id
+        JOIN leases l ON l.id = i.lease_id
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ?
+        ORDER BY pay.payment_date DESC, pay.id DESC LIMIT 100
+      `).all(user.agency_id || 1);
 
   res.json({ invoices, payments });
 });
@@ -267,7 +278,7 @@ financialsRouter.get('/statements', requireRole('agent', 'landlord'), (req: Auth
     ? 'WHERE ls.landlord_id = ?'
     : user.role === 'agent'
     ? 'WHERE ls.landlord_id IN (SELECT DISTINCT landlord_id FROM properties WHERE assigned_agent_id = ?)'
-    : '';
+    : 'WHERE u.agency_id = ?';
   const sql = `
     SELECT ls.*, u.name AS landlord_name, u.entity_name, u.bank_name, u.bank_account_masked, u.commission_pct
     FROM landlord_statements ls
@@ -275,7 +286,9 @@ financialsRouter.get('/statements', requireRole('agent', 'landlord'), (req: Auth
     ${where}
     ORDER BY ls.billing_period DESC, ls.id DESC
   `;
-  const statements = user.role === 'landlord' || user.role === 'agent' ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const statements = user.role === 'landlord' || user.role === 'agent'
+    ? db.prepare(sql).all(user.id)
+    : db.prepare(sql).all(user.agency_id || 1);
   res.json({ statements });
 });
 

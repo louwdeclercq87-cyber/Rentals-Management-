@@ -230,9 +230,9 @@ landlordOnboardingRouter.get('/all', requireRole('agent'), (req: AuthedRequest, 
       : db.prepare(`
           SELECT id, name, email, phone, entity_name, fica_status
           FROM users
-          WHERE role = 'landlord'
+          WHERE role = 'landlord' AND agency_id = ?
           ORDER BY name ASC
-        `).all()
+        `).all(user.agency_id || 1)
   ) as Array<Record<string, unknown>>;
 
   const items: Array<Record<string, unknown>> = landlords.map((ll) => {
