@@ -2787,10 +2787,16 @@ authRouter.get("/personas", (_req, res) => {
   `).all();
   res.json({ personas: users });
 });
+var ROLE_LABELS = {
+  agency: "Agency Principal",
+  agent: "Managing Agent",
+  landlord: "Landlord",
+  tenant: "Tenant"
+};
 authRouter.post("/login", (req, res) => {
-  const { email, password } = req.body;
-  if (!email) {
-    res.status(400).json({ error: "Email is required" });
+  const { email, password, expectedRole } = req.body;
+  if (!email || !password) {
+    res.status(400).json({ error: "Email and password are required" });
     return;
   }
   const db = getDb();
@@ -2801,8 +2807,16 @@ authRouter.post("/login", (req, res) => {
            emergency_contact_name, emergency_contact_phone
     FROM users WHERE LOWER(email) = LOWER(?)
   `).get(email.trim());
-  if (!user || password && user.password !== password) {
+  if (!user || user.password !== password) {
     res.status(401).json({ error: "Invalid email or password (demo password is demo123)" });
+    return;
+  }
+  if (expectedRole && String(user.role) !== expectedRole) {
+    const actualLabel = ROLE_LABELS[String(user.role)] || String(user.role);
+    const targetLabel = ROLE_LABELS[expectedRole] || expectedRole;
+    res.status(403).json({
+      error: `Access denied: ${String(user.name)} is registered as a ${actualLabel} and cannot sign in to the ${targetLabel} portal.`
+    });
     return;
   }
   const { password: _removed, ...safeUser } = user;

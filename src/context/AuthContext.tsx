@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiFetch, setActiveUserId } from '../api.ts';
-import type { User, PersonaSummary, PortalBadges } from '../types.ts';
+import type { User, UserRole, PersonaSummary, PortalBadges } from '../types.ts';
 
 interface ToastItem {
   id: number;
@@ -13,7 +13,7 @@ interface AuthContextValue {
   personas: PersonaSummary[];
   badges: PortalBadges;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, expectedRole?: UserRole) => Promise<void>;
   switchPersona: (userId: number) => Promise<void>;
   logout: () => void;
   refreshBadges: () => Promise<void>;
@@ -70,10 +70,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setBadges(res.badges);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, expectedRole?: UserRole) => {
     const res = await apiFetch<{ user: User }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, expectedRole }),
     });
     await switchPersona(res.user.id);
     showToast(`Signed in as ${res.user.name}`, 'success');
