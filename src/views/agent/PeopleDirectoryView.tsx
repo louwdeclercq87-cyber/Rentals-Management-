@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { UserPlus, ShieldCheck, Building, Phone, Mail, Search } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, TabBar, Modal } from '../../components/ui.tsx';
+import { LandlordVerificationQueue } from '../../components/LandlordVerificationQueue.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { User } from '../../types.ts';
 
@@ -105,7 +106,9 @@ export function PeopleDirectoryView() {
       </div>
 
       {tab === 'landlords' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-5">
+          <LandlordVerificationQueue />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {landlords
             .filter((l) =>
               !searchQuery.trim() ||
@@ -148,6 +151,7 @@ export function PeopleDirectoryView() {
               </div>
             </div>
           ))}
+          </div>
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">

@@ -5,6 +5,7 @@ import {
 import { apiFetch, formatZAR, formatPeriod, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge } from '../../components/ui.tsx';
 import { AgentSummaryDrawer } from '../../components/AgentSummaryDrawer.tsx';
+import { LandlordVerificationQueue } from '../../components/LandlordVerificationQueue.tsx';
 import type { AgencyOverviewData } from '../../types.ts';
 
 export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
@@ -249,6 +250,8 @@ export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => 
           )}
         </div>
       </div>
+      <LandlordVerificationQueue compact />
+
       <AgentSummaryDrawer agentId={selectedAgentId} onClose={() => setSelectedAgentId(null)} />
     </div>
   );

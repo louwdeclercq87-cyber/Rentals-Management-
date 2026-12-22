@@ -214,6 +214,7 @@ export function resetDemoDb(): DatabaseSync {
   const db = getDb();
   db.exec('PRAGMA foreign_keys = OFF;');
   const tables = [
+    'landlord_onboarding_forms',
     'google_drive_connections',
     'agency_forms',
     'agent_personal_forms',

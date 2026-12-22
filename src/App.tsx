@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
+import { apiFetch } from './api.ts';
 import { useAuth } from './context/AuthContext.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { Layout } from './components/Layout.tsx';
 import { SharedPropertyGateView } from './views/public/SharedPropertyGateView.tsx';
+import { LandlordOnboardingGate } from './views/landlord/LandlordOnboardingGate.tsx';
 
 // Agency Principal Views
 import { AgencyDashboard } from './views/agency/AgencyDashboard.tsx';
@@ -47,10 +49,32 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('invite');
   });
+  const [landlordGateState, setLandlordGateState] = useState<'idle' | 'checking' | 'locked' | 'unlocked'>('idle');
 
   useEffect(() => {
     setActiveView('dashboard');
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'landlord') {
+      setLandlordGateState('idle');
+      return;
+    }
+    let cancelled = false;
+    setLandlordGateState('checking');
+    apiFetch<{ summary: { dashboardUnlocked: boolean } }>('/api/landlord-onboarding/me')
+      .then((res) => {
+        if (!cancelled) {
+          setLandlordGateState(res.summary.dashboardUnlocked ? 'unlocked' : 'locked');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLandlordGateState('locked');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   if (inviteToken) {
     return (
@@ -76,6 +100,20 @@ export function App() {
 
   if (!user) {
     return <LoginScreen />;
+  }
+
+  // Mandatory Landlord Forms & Verification Gate before accessing Landlord Dashboard
+  if (user.role === 'landlord') {
+    if (landlordGateState === 'checking' || landlordGateState === 'idle') {
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm font-medium">
+          Checking landlord verification forms...
+        </div>
+      );
+    }
+    if (landlordGateState === 'locked') {
+      return <LandlordOnboardingGate onUnlocked={() => setLandlordGateState('unlocked')} />;
+    }
   }
 
   function renderContent() {

@@ -16,6 +16,7 @@ import { marketingRouter } from './routes/marketing.ts';
 import { workRouter } from './routes/work.ts';
 import { shareLinksRouter } from './routes/shareLinks.ts';
 import { formsRouter } from './routes/forms.ts';
+import { landlordOnboardingRouter } from './routes/landlordOnboarding.ts';
 
 let dbInitialized = false;
 
@@ -49,6 +50,7 @@ export function createApiApp(): express.Express {
   app.use('/api/marketing', attachUser, marketingRouter);
   app.use('/api/work', attachUser, workRouter);
   app.use('/api/forms', attachUser, formsRouter);
+  app.use('/api/landlord-onboarding', attachUser, landlordOnboardingRouter);
 
   // API 404 JSON guard so missing API routes never fall through to SPA HTML
   app.use('/api', (_req, res) => {
