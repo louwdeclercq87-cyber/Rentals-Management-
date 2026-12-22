@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createSchema } from './schema.ts';
-import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments } from './seed.ts';
+import { seedDatabase, seedLeadsAndViewings, seedAgencyPortal, seedAdditionalResidentialHouses, seedResidentialHouseLandlords, seedMarketingData, seedAgentWorkLogs, seedFormsDatabases, balanceAgentPropertyAssignments, seedVerifiedDemoLandlord } from './seed.ts';
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -210,6 +210,7 @@ export function initDb(): DatabaseSync {
     seedAgentWorkLogs(db);
     seedFormsDatabases(db);
     balanceAgentPropertyAssignments(db);
+    seedVerifiedDemoLandlord(db);
     migrateViewingApplicationLinks(db);
   }
   return db;

@@ -31,6 +31,7 @@ export interface PersonaSummary {
   phone: string;
   property_count: number;
   active_unit_label: string | null;
+  onboarding_verified?: number | boolean;
 }
 
 export interface PortalBadges {

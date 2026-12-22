@@ -1485,6 +1485,7 @@ function seedDatabase(db) {
   seedAgentWorkLogs(db);
   seedFormsDatabases(db);
   balanceAgentPropertyAssignments(db);
+  seedVerifiedDemoLandlord(db);
 }
 function seedAgencyPortal(db) {
   const settingsRow = db.prepare("SELECT COUNT(*) AS c FROM agency_settings").get();
@@ -2523,6 +2524,88 @@ function balanceAgentPropertyAssignments(db) {
     }
   }
 }
+function seedVerifiedDemoLandlord(db) {
+  let sophia = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'sophia@vanzylverified.co.za'").get();
+  if (!sophia) {
+    const res = db.prepare(`
+      INSERT INTO users (
+        role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+        entity_name, tax_reference, bank_name, bank_account_masked, commission_pct, maintenance_auto_approve_limit,
+        emergency_contact_name, emergency_contact_phone
+      ) VALUES (
+        'landlord', 'Sophia van Zyl', 'sophia@vanzylverified.co.za', 'demo123', '+27 82 554 9102',
+        'IT 4412/2019', 'Verified', 'SV', 'Van Zyl Verified Residential Trust', '9088341205',
+        'FNB Private Wealth', '**** 8842', 8.0, 3500, 'Johan van Zyl', '+27 82 554 9103'
+      )
+    `).run();
+    sophia = { id: Number(res.lastInsertRowid) };
+    db.prepare("UPDATE properties SET landlord_id = ? WHERE name = 'Claremont Heritage House'").run(sophia.id);
+    db.prepare(`
+      UPDATE leases SET landlord_id = ?
+      WHERE unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.name = 'Claremont Heritage House')
+    `).run(sophia.id);
+    db.prepare(`
+      UPDATE landlord_statements SET landlord_id = ?
+      WHERE statement_number = 'STMT-2026-12-KRUGER'
+    `).run(sophia.id);
+  }
+  const agentRow = db.prepare(`
+    SELECT ag.id, ag.name
+    FROM properties p
+    JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+    WHERE p.landlord_id = ?
+    ORDER BY p.id ASC
+    LIMIT 1
+  `).get(sophia.id) || db.prepare("SELECT id, name FROM users WHERE role = 'agent' ORDER BY id ASC LIMIT 1").get();
+  const agentId = agentRow?.id ?? null;
+  const agentName = agentRow?.name ?? "Annelize van der Merwe";
+  const verifiedForms = [
+    {
+      form_key: "letting_mandate",
+      form_title: "Signed Residential Letting & Management Mandate (PPRA)",
+      description: "Authorizes PropPulse SA to market, vet tenants, collect rental into our Section 54 trust account, and manage your property.",
+      file_name: "PPRA_Letting_Mandate_VanZylTrust_Signed.pdf",
+      reference_note: "Signed mandate on file for Claremont Heritage House (8% management fee)."
+    },
+    {
+      form_key: "fica_id_trust",
+      form_title: "Certified South African ID / Trust Resolution (FICA)",
+      description: "Certified copy of owner ID/Passport (and Trust Deed / Company CK resolution if owned by an entity).",
+      file_name: "FICA_ID_and_TrustDeed_IT4412_2019.pdf",
+      reference_note: "Master of the High Court Letters of Authority & certified trustee ID verified."
+    },
+    {
+      form_key: "proof_of_ownership",
+      form_title: "Proof of Property Ownership / Municipal Rates Account",
+      description: "Latest municipal rates & taxes statement or title deed confirming legal ownership of the managed residential property.",
+      file_name: "CoCT_Rates_Statement_Claremont_Nov2026.pdf",
+      reference_note: "City of Cape Town municipal rates account matches Deed of Transfer."
+    },
+    {
+      form_key: "bank_verification",
+      form_title: "Stamped Bank Account Confirmation Letter",
+      description: "Bank-stamped account verification (< 3 months old) required before monthly rental payouts can be disbursed.",
+      file_name: "FNB_PrivateWealth_BankConfirmation_8842.pdf",
+      reference_note: "Stamped FNB Private Wealth trust payout confirmation letter (< 30 days old)."
+    },
+    {
+      form_key: "tax_vat_confirmation",
+      form_title: "SARS Income Tax & POPIA Consent Form",
+      description: "Tax reference confirmation and signed POPIA data processing authorization for landlord statements and compliance.",
+      file_name: "SARS_TaxRef_and_POPIA_Consent_VanZyl.pdf",
+      reference_note: "SARS ref 9088341205 & POPIA owner processing consent signed."
+    }
+  ];
+  const insertForm = db.prepare(`
+    INSERT OR IGNORE INTO landlord_onboarding_forms (
+      landlord_id, assigned_agent_id, form_key, form_title, description, status,
+      file_name, reference_note, submitted_at, verified_by_name, verified_at
+    ) VALUES (?, ?, ?, ?, ?, 'Verified', ?, ?, '2026-11-28 09:15:00', ?, '2026-11-28 11:40:00')
+  `);
+  for (const f of verifiedForms) {
+    insertForm.run(sophia.id, agentId, f.form_key, f.form_title, f.description, f.file_name, f.reference_note, agentName);
+  }
+}
 
 // server/db.ts
 var DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : process.env.VERCEL ? path.join(os.tmpdir(), "proppulse-data") : path.resolve(process.cwd(), "data");
@@ -2704,6 +2787,7 @@ function initDb() {
     seedAgentWorkLogs(db);
     seedFormsDatabases(db);
     balanceAgentPropertyAssignments(db);
+    seedVerifiedDemoLandlord(db);
     migrateViewingApplicationLinks(db);
   }
   return db;
@@ -2803,9 +2887,19 @@ authRouter.get("/personas", (_req, res) => {
        JOIN units un ON un.id = l.unit_id
        JOIN properties p ON p.id = un.property_id
        WHERE l.tenant_id = u.id AND l.status != 'Ended'
-       LIMIT 1) AS active_unit_label
+       LIMIT 1) AS active_unit_label,
+      CASE
+        WHEN u.role = 'landlord' THEN (
+          SELECT CASE WHEN COUNT(*) >= 5 AND SUM(CASE WHEN status = 'Verified' THEN 1 ELSE 0 END) >= 5 THEN 1 ELSE 0 END
+          FROM landlord_onboarding_forms lof
+          WHERE lof.landlord_id = u.id
+        )
+        ELSE 1
+      END AS onboarding_verified
     FROM users u
-    ORDER BY CASE u.role WHEN 'agency' THEN 1 WHEN 'agent' THEN 2 WHEN 'landlord' THEN 3 ELSE 4 END, u.id ASC
+    ORDER BY CASE u.role WHEN 'agency' THEN 1 WHEN 'agent' THEN 2 WHEN 'landlord' THEN 3 ELSE 4 END,
+      onboarding_verified DESC,
+      u.id ASC
   `).all();
   res.json({ personas: users });
 });

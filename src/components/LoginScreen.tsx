@@ -224,8 +224,21 @@ export function LoginScreen() {
                     <div className="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-extrabold text-emerald-300 shrink-0">
                       {p.avatar_initials}
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-white truncate">{p.name}</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-bold text-white truncate">{p.name}</p>
+                        {p.role === 'landlord' && (
+                          Boolean(p.onboarding_verified) ? (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 whitespace-nowrap">
+                              All Forms Verified ✓
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40 whitespace-nowrap">
+                              Forms Pending
+                            </span>
+                          )
+                        )}
+                      </div>
                       <p className="text-[11px] text-emerald-300/90 font-mono truncate">{p.email}</p>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">
                         {p.role === 'tenant'

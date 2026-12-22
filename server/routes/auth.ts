@@ -19,9 +19,19 @@ authRouter.get('/personas', (_req, res) => {
        JOIN units un ON un.id = l.unit_id
        JOIN properties p ON p.id = un.property_id
        WHERE l.tenant_id = u.id AND l.status != 'Ended'
-       LIMIT 1) AS active_unit_label
+       LIMIT 1) AS active_unit_label,
+      CASE
+        WHEN u.role = 'landlord' THEN (
+          SELECT CASE WHEN COUNT(*) >= 5 AND SUM(CASE WHEN status = 'Verified' THEN 1 ELSE 0 END) >= 5 THEN 1 ELSE 0 END
+          FROM landlord_onboarding_forms lof
+          WHERE lof.landlord_id = u.id
+        )
+        ELSE 1
+      END AS onboarding_verified
     FROM users u
-    ORDER BY CASE u.role WHEN 'agency' THEN 1 WHEN 'agent' THEN 2 WHEN 'landlord' THEN 3 ELSE 4 END, u.id ASC
+    ORDER BY CASE u.role WHEN 'agency' THEN 1 WHEN 'agent' THEN 2 WHEN 'landlord' THEN 3 ELSE 4 END,
+      onboarding_verified DESC,
+      u.id ASC
   `).all();
 
   res.json({ personas: users });
