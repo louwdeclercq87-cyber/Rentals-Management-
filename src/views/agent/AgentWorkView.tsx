@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Briefcase, Clock, Star, Eye, EyeOff, Plus, Printer, Trash2, CheckCircle2, Award, Search, MapPin,
+  Briefcase, Clock, Star, Eye, EyeOff, Plus, Printer, Trash2, CheckCircle2, Search, MapPin,
 } from 'lucide-react';
 import { apiFetch, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge, TabBar, Modal, EmptyState } from '../../components/ui.tsx';
@@ -160,8 +160,8 @@ export function AgentWorkView() {
         </div>
       </div>
 
-      {/* 5 Track Record KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      {/* 4 Track Record KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
           label="Work Entries Logged"
           value={stats.totalEntries}
@@ -189,13 +189,6 @@ export function AgentWorkView() {
           subtext={`${stats.completedViewings} completed viewings`}
           icon={<CheckCircle2 className="w-5 h-5" />}
           tone="slate"
-        />
-        <StatCard
-          label="Social Campaigns Live"
-          value={stats.publishedPosts}
-          subtext="Published across connected socials"
-          icon={<Award className="w-5 h-5" />}
-          tone="emerald"
         />
       </div>
 

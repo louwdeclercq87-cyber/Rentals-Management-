@@ -6279,242 +6279,9 @@ agencyRouter.get("/agents/:id/summary", requireRole("agency"), (req, res) => {
   });
 });
 
-// server/routes/marketing.ts
-import { Router as Router12 } from "express";
-var marketingRouter = Router12();
-marketingRouter.get("/", requireRole("agent"), (req, res) => {
-  const user = req.currentUser;
-  const db = getDb();
-  const accounts = db.prepare(`
-    SELECT * FROM social_accounts
-    ORDER BY CASE status WHEN 'Connected' THEN 1 ELSE 2 END, id ASC
-  `).all();
-  const postsSql = `
-    SELECT mp.*,
-           p.name AS property_name, p.suburb, p.city, p.category AS property_category,
-           un.unit_number, un.unit_type, un.bedrooms, un.bathrooms, un.parking_bays,
-           un.size_sqm, un.market_rent, un.status AS unit_status
-    FROM marketing_posts mp
-    JOIN properties p ON p.id = mp.property_id
-    LEFT JOIN units un ON un.id = mp.unit_id
-    ${user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : ""}
-    ORDER BY
-      CASE mp.status WHEN 'Scheduled' THEN 1 WHEN 'Draft' THEN 2 ELSE 3 END,
-      mp.created_at DESC
-  `;
-  const postsRaw = user.role === "agent" ? db.prepare(postsSql).all(user.id) : db.prepare(postsSql).all();
-  const posts = postsRaw.map((post) => {
-    let platforms = [];
-    try {
-      platforms = JSON.parse(String(post.platforms_json || "[]"));
-    } catch {
-      platforms = [];
-    }
-    return {
-      ...post,
-      platforms
-    };
-  });
-  const connectedChannels = accounts.filter((a) => a.status === "Connected").length;
-  const publishedPosts = posts.filter((p) => p.status === "Published").length;
-  const scheduledPosts = posts.filter((p) => p.status === "Scheduled").length;
-  const totalReach = posts.reduce((s, p) => s + Number(p.reach_count || 0), 0);
-  const totalInquiries = posts.reduce((s, p) => s + Number(p.inquiries_count || 0), 0);
-  res.json({
-    accounts,
-    posts,
-    stats: {
-      connectedChannels,
-      totalChannels: accounts.length,
-      publishedPosts,
-      scheduledPosts,
-      totalReach,
-      totalInquiries
-    }
-  });
-});
-marketingRouter.put("/accounts/:id", requireRole("agent"), (req, res) => {
-  const id = Number(req.params.id);
-  const { handle, page_name, profile_url, followers_count, status } = req.body;
-  const db = getDb();
-  const nextStatus = status === "Connected" || status === "Disconnected" ? String(status) : null;
-  const connectedAt = nextStatus === "Connected" ? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) : nextStatus === "Disconnected" ? "" : null;
-  db.prepare(`
-    UPDATE social_accounts
-    SET handle = COALESCE(?, handle),
-        page_name = COALESCE(?, page_name),
-        profile_url = COALESCE(?, profile_url),
-        followers_count = COALESCE(?, followers_count),
-        status = COALESCE(?, status),
-        connected_at = COALESCE(?, connected_at)
-    WHERE id = ?
-  `).run(
-    handle !== void 0 ? String(handle) : null,
-    page_name !== void 0 ? String(page_name) : null,
-    profile_url !== void 0 ? String(profile_url) : null,
-    followers_count !== void 0 ? Number(followers_count) : null,
-    nextStatus,
-    connectedAt,
-    id
-  );
-  res.json({ ok: true });
-});
-marketingRouter.post("/posts", requireRole("agent"), (req, res) => {
-  const {
-    property_id,
-    unit_id,
-    title,
-    caption,
-    hashtags,
-    cta_label,
-    platforms,
-    banner_theme,
-    status,
-    scheduled_for
-  } = req.body;
-  if (!title || !caption || !property_id && !unit_id) {
-    res.status(400).json({ error: "Property/unit, post title, and caption are required" });
-    return;
-  }
-  const db = getDb();
-  let resolvedPropertyId = property_id ? Number(property_id) : 0;
-  const resolvedUnitId = unit_id ? Number(unit_id) : null;
-  if (!resolvedPropertyId && resolvedUnitId) {
-    const u = db.prepare("SELECT property_id FROM units WHERE id = ?").get(resolvedUnitId);
-    if (!u) {
-      res.status(404).json({ error: "Unit not found" });
-      return;
-    }
-    resolvedPropertyId = u.property_id;
-  }
-  const resolvedStatus = status === "Published" || status === "Scheduled" ? String(status) : "Draft";
-  const nowStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace("T", " ");
-  const publishedAt = resolvedStatus === "Published" ? nowStr : "";
-  const platformList = Array.isArray(platforms) ? platforms : ["Instagram", "Facebook"];
-  const initialReach = resolvedStatus === "Published" ? 420 * Math.max(1, platformList.length) : 0;
-  const initialClicks = resolvedStatus === "Published" ? 28 * Math.max(1, platformList.length) : 0;
-  const result = db.prepare(`
-    INSERT INTO marketing_posts (
-      property_id, unit_id, title, caption, hashtags, cta_label, platforms_json,
-      banner_theme, status, scheduled_for, published_at, reach_count, clicks_count, inquiries_count, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-  `).run(
-    resolvedPropertyId,
-    resolvedUnitId,
-    String(title),
-    String(caption),
-    String(hashtags || ""),
-    String(cta_label || "Book a Viewing"),
-    JSON.stringify(platformList),
-    String(banner_theme || "emerald"),
-    resolvedStatus,
-    resolvedStatus === "Scheduled" ? String(scheduled_for || "") : "",
-    publishedAt,
-    initialReach,
-    initialClicks,
-    req.currentUser.name
-  );
-  res.status(201).json({ id: Number(result.lastInsertRowid), status: resolvedStatus });
-});
-marketingRouter.put("/posts/:id", requireRole("agent"), (req, res) => {
-  const id = Number(req.params.id);
-  const { title, caption, hashtags, cta_label, platforms, banner_theme, status, scheduled_for } = req.body;
-  const db = getDb();
-  const existing = db.prepare("SELECT * FROM marketing_posts WHERE id = ?").get(id);
-  if (!existing) {
-    res.status(404).json({ error: "Marketing post not found" });
-    return;
-  }
-  const nextStatus = status ? String(status) : String(existing.status);
-  const nowStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace("T", " ");
-  const becomingPublished = nextStatus === "Published" && existing.status !== "Published";
-  const nextPublishedAt = becomingPublished ? nowStr : String(existing.published_at || "");
-  const nextPlatformsJson = Array.isArray(platforms) ? JSON.stringify(platforms) : String(existing.platforms_json);
-  const platformCount = Array.isArray(platforms) ? platforms.length : JSON.parse(nextPlatformsJson).length;
-  const nextReach = becomingPublished && Number(existing.reach_count) === 0 ? 480 * Math.max(1, platformCount) : Number(existing.reach_count);
-  const nextClicks = becomingPublished && Number(existing.clicks_count) === 0 ? 34 * Math.max(1, platformCount) : Number(existing.clicks_count);
-  db.prepare(`
-    UPDATE marketing_posts
-    SET title = COALESCE(?, title),
-        caption = COALESCE(?, caption),
-        hashtags = COALESCE(?, hashtags),
-        cta_label = COALESCE(?, cta_label),
-        platforms_json = ?,
-        banner_theme = COALESCE(?, banner_theme),
-        status = ?,
-        scheduled_for = COALESCE(?, scheduled_for),
-        published_at = ?,
-        reach_count = ?,
-        clicks_count = ?
-    WHERE id = ?
-  `).run(
-    title !== void 0 ? String(title) : null,
-    caption !== void 0 ? String(caption) : null,
-    hashtags !== void 0 ? String(hashtags) : null,
-    cta_label !== void 0 ? String(cta_label) : null,
-    nextPlatformsJson,
-    banner_theme !== void 0 ? String(banner_theme) : null,
-    nextStatus,
-    scheduled_for !== void 0 ? String(scheduled_for) : null,
-    nextPublishedAt,
-    nextReach,
-    nextClicks,
-    id
-  );
-  res.json({ ok: true, status: nextStatus });
-});
-marketingRouter.delete("/posts/:id", requireRole("agent"), (req, res) => {
-  const id = Number(req.params.id);
-  const db = getDb();
-  db.prepare("DELETE FROM marketing_posts WHERE id = ?").run(id);
-  res.json({ ok: true });
-});
-marketingRouter.post("/posts/:id/log-inquiry", requireRole("agent"), (req, res) => {
-  const postId = Number(req.params.id);
-  const { full_name, phone, email, platform, temperature, notes } = req.body;
-  if (!full_name) {
-    res.status(400).json({ error: "Prospect full name is required" });
-    return;
-  }
-  const db = getDb();
-  const post = db.prepare(`
-    SELECT mp.*, p.suburb, un.market_rent
-    FROM marketing_posts mp
-    JOIN properties p ON p.id = mp.property_id
-    LEFT JOIN units un ON un.id = mp.unit_id
-    WHERE mp.id = ?
-  `).get(postId);
-  if (!post) {
-    res.status(404).json({ error: "Marketing post not found" });
-    return;
-  }
-  const rent = Number(post.market_rent || 18e3);
-  const resolvedTemp = temperature === "Hot" || temperature === "Cold" ? String(temperature) : "Warm";
-  const sourceLabel = String(platform || "WhatsApp / Direct");
-  const leadRes = db.prepare(`
-    INSERT INTO leads (
-      full_name, email, phone, source, status, temperature, budget_min, budget_max,
-      preferred_area, desired_move_in, preferred_unit_id, next_follow_up, notes
-    ) VALUES (?, ?, ?, ?, 'New Lead', ?, ?, ?, ?, '2027-01-01', ?, date('now', '+2 days'), ?)
-  `).run(
-    String(full_name),
-    String(email || ""),
-    String(phone || ""),
-    sourceLabel,
-    resolvedTemp,
-    Math.round(rent * 0.85),
-    Math.round(rent * 1.15),
-    String(post.suburb || ""),
-    post.unit_id ? Number(post.unit_id) : null,
-    `Inquiry from social post "${String(post.title)}"${notes ? ` \u2014 ${String(notes)}` : ""}`
-  );
-  db.prepare("UPDATE marketing_posts SET inquiries_count = inquiries_count + 1, clicks_count = clicks_count + 1 WHERE id = ?").run(postId);
-  res.status(201).json({ ok: true, leadId: Number(leadRes.lastInsertRowid) });
-});
-
 // server/routes/work.ts
-import { Router as Router13 } from "express";
-var workRouter = Router13();
+import { Router as Router12 } from "express";
+var workRouter = Router12();
 workRouter.get("/", requireRole("agent", "agency", "landlord"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
@@ -6636,8 +6403,8 @@ workRouter.delete("/:id", requireRole("agent", "agency"), (req, res) => {
 
 // server/routes/shareLinks.ts
 import crypto from "node:crypto";
-import { Router as Router14 } from "express";
-var shareLinksRouter = Router14();
+import { Router as Router13 } from "express";
+var shareLinksRouter = Router13();
 var DEFAULT_REQUIRED_DOCS = [
   "Certified South African ID / Passport",
   "3 Months Latest Bank Statements",
@@ -7088,8 +6855,8 @@ shareLinksRouter.post("/public/:token/request-viewing", (req, res) => {
 });
 
 // server/routes/forms.ts
-import { Router as Router15 } from "express";
-var formsRouter = Router15();
+import { Router as Router14 } from "express";
+var formsRouter = Router14();
 function extractGoogleDriveId(input) {
   const trimmed = input.trim();
   if (!trimmed) return "";
@@ -7521,8 +7288,8 @@ formsRouter.delete("/agency/:id", requireRole("agency"), (req, res) => {
 });
 
 // server/routes/landlordOnboarding.ts
-import { Router as Router16 } from "express";
-var landlordOnboardingRouter = Router16();
+import { Router as Router15 } from "express";
+var landlordOnboardingRouter = Router15();
 var REQUIRED_LANDLORD_FORMS = [
   {
     form_key: "letting_mandate",
@@ -7839,7 +7606,6 @@ function createApiApp() {
   app2.use("/api/communications", attachUser, communicationsRouter);
   app2.use("/api/leads", attachUser, leadsRouter);
   app2.use("/api/agency", attachUser, agencyRouter);
-  app2.use("/api/marketing", attachUser, marketingRouter);
   app2.use("/api/work", attachUser, workRouter);
   app2.use("/api/forms", attachUser, formsRouter);
   app2.use("/api/landlord-onboarding", attachUser, landlordOnboardingRouter);

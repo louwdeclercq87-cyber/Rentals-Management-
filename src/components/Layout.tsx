@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Building2, LayoutDashboard, Home, UserPlus, FileText, Wallet, Wrench,
   ClipboardCheck, Users, MessageSquare, LogOut, RotateCcw, Menu, X, Eye, CalendarDays,
-  Landmark, Settings, Briefcase, Megaphone, Search, Bell, CheckCheck,
+  Landmark, Settings, Briefcase, Search, Bell, CheckCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 
@@ -107,7 +107,6 @@ export function Layout({
           { id: 'financials', label: 'Rent Roll & Payouts', icon: <Wallet className="w-4 h-4" />, badge: badges.unpaidInvoices },
           { id: 'calendar', label: 'Agency Viewing Calendar', icon: <CalendarDays className="w-4 h-4" />, badge: badges.upcomingViewings },
           { id: 'leads', label: 'All Leads & Showings', icon: <Eye className="w-4 h-4" />, badge: badges.activeLeads },
-          { id: 'marketing', label: 'Marketing & Socials', icon: <Megaphone className="w-4 h-4" /> },
           { id: 'forms', label: 'Agency Forms Database', icon: <FileText className="w-4 h-4" /> },
         ]
       : user.role === 'agent'
@@ -115,7 +114,6 @@ export function Layout({
           { id: 'dashboard', label: 'Command Center', icon: <LayoutDashboard className="w-4 h-4" /> },
           { id: 'properties', label: 'Properties & Units', icon: <Home className="w-4 h-4" /> },
           { id: 'work', label: 'My Work & Showcase', icon: <Briefcase className="w-4 h-4" /> },
-          { id: 'marketing', label: 'Marketing & Socials', icon: <Megaphone className="w-4 h-4" /> },
           { id: 'calendar', label: 'Viewing Calendar', icon: <CalendarDays className="w-4 h-4" />, badge: badges.upcomingViewings },
           { id: 'leads', label: 'Leads & Viewings', icon: <Eye className="w-4 h-4" />, badge: badges.activeLeads },
           { id: 'applications', label: 'Applications', icon: <UserPlus className="w-4 h-4" />, badge: badges.pendingApplications },

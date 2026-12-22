@@ -16,7 +16,6 @@ import { AgencySettingsView } from './views/agency/AgencySettingsView.tsx';
 import { AgentDashboard } from './views/agent/AgentDashboard.tsx';
 import { PropertiesView } from './views/agent/PropertiesView.tsx';
 import { AgentWorkView } from './views/agent/AgentWorkView.tsx';
-import { MarketingView } from './views/agent/MarketingView.tsx';
 import { ViewingCalendarView } from './views/agent/ViewingCalendarView.tsx';
 import { LeadsViewingsView } from './views/agent/LeadsViewingsView.tsx';
 import { ApplicationsView } from './views/agent/ApplicationsView.tsx';
@@ -135,8 +134,6 @@ export function App() {
           return <ViewingCalendarView onNavigate={setActiveView} />;
         case 'leads':
           return <LeadsViewingsView onNavigate={setActiveView} />;
-        case 'marketing':
-          return <MarketingView />;
         case 'forms':
           return <FormsLibraryView />;
         default:
@@ -150,8 +147,6 @@ export function App() {
           return <PropertiesView />;
         case 'work':
           return <AgentWorkView />;
-        case 'marketing':
-          return <MarketingView />;
         case 'calendar':
           return <ViewingCalendarView onNavigate={setActiveView} />;
         case 'leads':

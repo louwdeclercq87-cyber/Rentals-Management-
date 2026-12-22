@@ -12,7 +12,6 @@ import { inspectionsRouter } from './routes/inspections.ts';
 import { communicationsRouter } from './routes/communications.ts';
 import { leadsRouter } from './routes/leads.ts';
 import { agencyRouter } from './routes/agency.ts';
-import { marketingRouter } from './routes/marketing.ts';
 import { workRouter } from './routes/work.ts';
 import { shareLinksRouter } from './routes/shareLinks.ts';
 import { formsRouter } from './routes/forms.ts';
@@ -47,7 +46,6 @@ export function createApiApp(): express.Express {
   app.use('/api/communications', attachUser, communicationsRouter);
   app.use('/api/leads', attachUser, leadsRouter);
   app.use('/api/agency', attachUser, agencyRouter);
-  app.use('/api/marketing', attachUser, marketingRouter);
   app.use('/api/work', attachUser, workRouter);
   app.use('/api/forms', attachUser, formsRouter);
   app.use('/api/landlord-onboarding', attachUser, landlordOnboardingRouter);
