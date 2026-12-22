@@ -3082,7 +3082,14 @@ authRouter.get("/personas", (_req, res) => {
       onboarding_verified DESC,
       u.id ASC
   `).all();
-  res.json({ personas: users });
+  const agencies = db.prepare(`
+    SELECT s.id, s.agency_name, s.trading_as, s.headquarters, s.principal_email,
+      (SELECT COUNT(*) FROM users u WHERE u.role = 'agent' AND COALESCE(u.agency_id, 1) = s.id) AS agent_count,
+      (SELECT COUNT(*) FROM properties p WHERE COALESCE(p.agency_id, 1) = s.id) AS property_count
+    FROM agency_settings s
+    ORDER BY s.id ASC
+  `).all();
+  res.json({ personas: users, agencies });
 });
 var ROLE_LABELS = {
   agency: "Agency Principal",
@@ -3091,7 +3098,7 @@ var ROLE_LABELS = {
   tenant: "Tenant"
 };
 authRouter.post("/login", (req, res) => {
-  const { email, password, expectedRole } = req.body;
+  const { email, password, expectedRole, expectedAgencyId } = req.body;
   if (!email || !password) {
     res.status(400).json({ error: "Email and password are required" });
     return;
@@ -3106,6 +3113,16 @@ authRouter.post("/login", (req, res) => {
   `).get(email.trim());
   if (!user || user.password !== password) {
     res.status(401).json({ error: "Invalid email or password (demo password is demo123)" });
+    return;
+  }
+  if (expectedAgencyId && Number(user.agency_id || 1) !== Number(expectedAgencyId)) {
+    const userAgency = db.prepare("SELECT trading_as FROM agency_settings WHERE id = ?").get(Number(user.agency_id || 1));
+    const targetAgency = db.prepare("SELECT trading_as FROM agency_settings WHERE id = ?").get(Number(expectedAgencyId));
+    const userAgencyName = userAgency?.trading_as || `Agency #${Number(user.agency_id || 1)}`;
+    const targetAgencyName = targetAgency?.trading_as || `Agency #${Number(expectedAgencyId)}`;
+    res.status(403).json({
+      error: `Access denied: ${String(user.name)} belongs to ${userAgencyName} and cannot sign in on the ${targetAgencyName} portal.`
+    });
     return;
   }
   if (expectedRole && String(user.role) !== expectedRole) {

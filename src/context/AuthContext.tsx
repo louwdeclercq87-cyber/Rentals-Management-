@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiFetch, setActiveUserId } from '../api.ts';
-import type { User, UserRole, PersonaSummary, PortalBadges } from '../types.ts';
+import type { User, UserRole, PersonaSummary, AgencySummary, PortalBadges } from '../types.ts';
 
 interface ToastItem {
   id: number;
@@ -11,9 +11,10 @@ interface ToastItem {
 interface AuthContextValue {
   user: User | null;
   personas: PersonaSummary[];
+  agencies: AgencySummary[];
   badges: PortalBadges;
   loading: boolean;
-  login: (email: string, password: string, expectedRole?: UserRole) => Promise<void>;
+  login: (email: string, password: string, expectedRole?: UserRole, expectedAgencyId?: number) => Promise<void>;
   switchPersona: (userId: number) => Promise<void>;
   logout: () => void;
   refreshBadges: () => Promise<void>;
@@ -34,6 +35,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
+  const [agencies, setAgencies] = useState<AgencySummary[]>([]);
   const [badges, setBadges] = useState<PortalBadges>(EMPTY_BADGES);
   const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -47,8 +49,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadPersonas = useCallback(async () => {
-    const res = await apiFetch<{ personas: PersonaSummary[] }>('/api/auth/personas');
+    const res = await apiFetch<{ personas: PersonaSummary[]; agencies?: AgencySummary[] }>('/api/auth/personas');
     setPersonas(res.personas);
+    if (res.agencies) setAgencies(res.agencies);
   }, []);
 
   const refreshBadges = useCallback(async () => {
@@ -70,10 +73,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setBadges(res.badges);
   }, []);
 
-  const login = useCallback(async (email: string, password: string, expectedRole?: UserRole) => {
+  const login = useCallback(async (email: string, password: string, expectedRole?: UserRole, expectedAgencyId?: number) => {
     const res = await apiFetch<{ user: User }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, expectedRole }),
+      body: JSON.stringify({ email, password, expectedRole, expectedAgencyId }),
     });
     await switchPersona(res.user.id);
     showToast(`Signed in as ${res.user.name}`, 'success');
@@ -120,6 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         personas,
+        agencies,
         badges,
         loading,
         login,

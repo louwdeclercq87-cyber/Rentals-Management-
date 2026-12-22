@@ -39,7 +39,15 @@ authRouter.get('/personas', (_req, res) => {
       u.id ASC
   `).all();
 
-  res.json({ personas: users });
+  const agencies = db.prepare(`
+    SELECT s.id, s.agency_name, s.trading_as, s.headquarters, s.principal_email,
+      (SELECT COUNT(*) FROM users u WHERE u.role = 'agent' AND COALESCE(u.agency_id, 1) = s.id) AS agent_count,
+      (SELECT COUNT(*) FROM properties p WHERE COALESCE(p.agency_id, 1) = s.id) AS property_count
+    FROM agency_settings s
+    ORDER BY s.id ASC
+  `).all();
+
+  res.json({ personas: users, agencies });
 });
 
 const ROLE_LABELS: Record<string, string> = {
@@ -50,10 +58,11 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 authRouter.post('/login', (req, res) => {
-  const { email, password, expectedRole } = req.body as {
+  const { email, password, expectedRole, expectedAgencyId } = req.body as {
     email?: string;
     password?: string;
     expectedRole?: 'agency' | 'agent' | 'landlord' | 'tenant';
+    expectedAgencyId?: number;
   };
   if (!email || !password) {
     res.status(400).json({ error: 'Email and password are required' });
@@ -70,6 +79,18 @@ authRouter.post('/login', (req, res) => {
 
   if (!user || user.password !== password) {
     res.status(401).json({ error: 'Invalid email or password (demo password is demo123)' });
+    return;
+  }
+
+  // Strictly block cross-agency sign-in (e.g., PropPulse SA user cannot sign in on Seeff Hermanus portal)
+  if (expectedAgencyId && Number(user.agency_id || 1) !== Number(expectedAgencyId)) {
+    const userAgency = db.prepare('SELECT trading_as FROM agency_settings WHERE id = ?').get(Number(user.agency_id || 1)) as { trading_as?: string } | undefined;
+    const targetAgency = db.prepare('SELECT trading_as FROM agency_settings WHERE id = ?').get(Number(expectedAgencyId)) as { trading_as?: string } | undefined;
+    const userAgencyName = userAgency?.trading_as || `Agency #${Number(user.agency_id || 1)}`;
+    const targetAgencyName = targetAgency?.trading_as || `Agency #${Number(expectedAgencyId)}`;
+    res.status(403).json({
+      error: `Access denied: ${String(user.name)} belongs to ${userAgencyName} and cannot sign in on the ${targetAgencyName} portal.`,
+    });
     return;
   }
 

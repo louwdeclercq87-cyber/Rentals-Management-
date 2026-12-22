@@ -36,6 +36,16 @@ export interface PersonaSummary {
   onboarding_verified?: number | boolean;
 }
 
+export interface AgencySummary {
+  id: number;
+  agency_name: string;
+  trading_as: string;
+  headquarters: string;
+  principal_email: string;
+  agent_count: number;
+  property_count: number;
+}
+
 export interface PortalBadges {
   unreadMessages: number;
   pendingMaintenanceApprovals: number;
