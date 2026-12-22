@@ -84,6 +84,7 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
   let pendingApplications = 0;
   let activeLeads = 0;
   let upcomingViewings = 0;
+  let pendingLandlordVerifications = 0;
 
   if (user.role === 'agency') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0').get() as { c: number }).c);
@@ -143,6 +144,10 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
       JOIN properties p ON p.id = pv.property_id
       WHERE p.assigned_agent_id = ? AND pv.status = 'Scheduled'
     `).get(user.id) as { c: number }).c);
+    pendingLandlordVerifications = Number((db.prepare(`
+      SELECT COUNT(*) AS c FROM landlord_onboarding_forms
+      WHERE assigned_agent_id = ? AND status = 'Submitted'
+    `).get(user.id) as { c: number }).c);
   } else if (user.role === 'landlord') {
     unreadMessages = Number((db.prepare('SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0').get(user.id) as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare(`
@@ -177,6 +182,7 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
       pendingApplications,
       activeLeads,
       upcomingViewings,
+      pendingLandlordVerifications,
     },
   });
 });

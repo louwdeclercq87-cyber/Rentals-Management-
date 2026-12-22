@@ -183,6 +183,11 @@ function migrateFormsGoogleDrive(db: DatabaseSync): void {
   if (!agencyCols.some((c) => c.name === 'google_drive_synced_at')) {
     db.exec("ALTER TABLE agency_forms ADD COLUMN google_drive_synced_at TEXT NOT NULL DEFAULT '';");
   }
+
+  const llFormCols = db.prepare('PRAGMA table_info(landlord_onboarding_forms)').all() as Array<{ name: string }>;
+  if (llFormCols.length > 0 && !llFormCols.some((c) => c.name === 'assigned_agent_id')) {
+    db.exec('ALTER TABLE landlord_onboarding_forms ADD COLUMN assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL;');
+  }
 }
 
 export function initDb(): DatabaseSync {

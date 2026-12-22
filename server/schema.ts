@@ -455,6 +455,7 @@ export function createSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS landlord_onboarding_forms (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       landlord_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       form_key TEXT NOT NULL,
       form_title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',

@@ -465,6 +465,7 @@ function createSchema(db) {
     CREATE TABLE IF NOT EXISTS landlord_onboarding_forms (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       landlord_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       form_key TEXT NOT NULL,
       form_title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
@@ -2678,6 +2679,10 @@ function migrateFormsGoogleDrive(db) {
   if (!agencyCols.some((c) => c.name === "google_drive_synced_at")) {
     db.exec("ALTER TABLE agency_forms ADD COLUMN google_drive_synced_at TEXT NOT NULL DEFAULT '';");
   }
+  const llFormCols = db.prepare("PRAGMA table_info(landlord_onboarding_forms)").all();
+  if (llFormCols.length > 0 && !llFormCols.some((c) => c.name === "assigned_agent_id")) {
+    db.exec("ALTER TABLE landlord_onboarding_forms ADD COLUMN assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL;");
+  }
 }
 function initDb() {
   const db = getDb();
@@ -2850,6 +2855,7 @@ authRouter.get("/me", attachUser, (req, res) => {
   let pendingApplications = 0;
   let activeLeads = 0;
   let upcomingViewings = 0;
+  let pendingLandlordVerifications = 0;
   if (user.role === "agency") {
     unreadMessages = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE is_read_by_agent = 0").get().c);
     pendingMaintenanceApprovals = Number(db.prepare("SELECT COUNT(*) AS c FROM maintenance_tickets WHERE status IN ('Reported', 'Pending Landlord Approval')").get().c);
@@ -2908,6 +2914,10 @@ authRouter.get("/me", attachUser, (req, res) => {
       JOIN properties p ON p.id = pv.property_id
       WHERE p.assigned_agent_id = ? AND pv.status = 'Scheduled'
     `).get(user.id).c);
+    pendingLandlordVerifications = Number(db.prepare(`
+      SELECT COUNT(*) AS c FROM landlord_onboarding_forms
+      WHERE assigned_agent_id = ? AND status = 'Submitted'
+    `).get(user.id).c);
   } else if (user.role === "landlord") {
     unreadMessages = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE participant_user_id = ? AND is_read_by_participant = 0").get(user.id).c);
     pendingMaintenanceApprovals = Number(db.prepare(`
@@ -2940,7 +2950,8 @@ authRouter.get("/me", attachUser, (req, res) => {
       unsignedInspections,
       pendingApplications,
       activeLeads,
-      upcomingViewings
+      upcomingViewings,
+      pendingLandlordVerifications
     }
   });
 });
@@ -7539,15 +7550,41 @@ var REQUIRED_LANDLORD_FORMS = [
     description: "Tax reference confirmation and signed POPIA data processing authorization for landlord statements and compliance."
   }
 ];
+function resolveOriginatingAgent(landlordId) {
+  const db = getDb();
+  const fromProp = db.prepare(`
+    SELECT ag.id, ag.name, ag.email, ag.phone, ag.branch, p.id AS property_id
+    FROM properties p
+    JOIN users ag ON ag.id = p.assigned_agent_id AND ag.role = 'agent'
+    WHERE p.landlord_id = ?
+    ORDER BY p.id ASC
+    LIMIT 1
+  `).get(landlordId);
+  if (fromProp) return fromProp;
+  const fallback = db.prepare(`
+    SELECT id, name, email, phone, branch
+    FROM users
+    WHERE role = 'agent'
+    ORDER BY id ASC
+    LIMIT 1
+  `).get();
+  return fallback ? { ...fallback, property_id: null } : null;
+}
 function ensureLandlordForms(landlordId) {
   const db = getDb();
+  const agent = resolveOriginatingAgent(landlordId);
+  const agentId = agent?.id ?? null;
   const insert = db.prepare(`
-    INSERT OR IGNORE INTO landlord_onboarding_forms (landlord_id, form_key, form_title, description, status)
-    VALUES (?, ?, ?, ?, 'Pending')
+    INSERT OR IGNORE INTO landlord_onboarding_forms (landlord_id, assigned_agent_id, form_key, form_title, description, status)
+    VALUES (?, ?, ?, ?, ?, 'Pending')
   `);
   for (const f of REQUIRED_LANDLORD_FORMS) {
-    insert.run(landlordId, f.form_key, f.form_title, f.description);
+    insert.run(landlordId, agentId, f.form_key, f.form_title, f.description);
   }
+  if (agentId) {
+    db.prepare("UPDATE landlord_onboarding_forms SET assigned_agent_id = ? WHERE landlord_id = ? AND assigned_agent_id IS NULL").run(agentId, landlordId);
+  }
+  return agentId;
 }
 function buildSummary(forms) {
   const total = forms.length;
@@ -7577,17 +7614,17 @@ landlordOnboardingRouter.get("/me", requireRole("landlord"), (req, res) => {
     WHERE landlord_id = ?
     ORDER BY id ASC
   `).all(user.id);
-  const assignedAgent = db.prepare(`
-    SELECT DISTINCT ag.name, ag.email, ag.phone, ag.branch
-    FROM properties p
-    JOIN users ag ON ag.id = p.assigned_agent_id
-    WHERE p.landlord_id = ?
-    LIMIT 1
-  `).get(user.id);
+  const assignedAgent = resolveOriginatingAgent(user.id);
   res.json({
     forms,
     summary: buildSummary(forms),
-    assignedAgent: assignedAgent || null
+    assignedAgent: assignedAgent ? {
+      id: assignedAgent.id,
+      name: assignedAgent.name,
+      email: assignedAgent.email,
+      phone: assignedAgent.phone,
+      branch: assignedAgent.branch
+    } : null
   });
 });
 landlordOnboardingRouter.post("/me/submit", requireRole("landlord"), (req, res) => {
@@ -7597,6 +7634,7 @@ landlordOnboardingRouter.post("/me/submit", requireRole("landlord"), (req, res) 
     res.status(400).json({ error: "form_id is required" });
     return;
   }
+  const agent = resolveOriginatingAgent(user.id);
   ensureLandlordForms(user.id);
   const db = getDb();
   const existing = db.prepare("SELECT * FROM landlord_onboarding_forms WHERE id = ? AND landlord_id = ?").get(Number(form_id), user.id);
@@ -7607,24 +7645,43 @@ landlordOnboardingRouter.post("/me/submit", requireRole("landlord"), (req, res) 
   const resolvedFileName = String(file_name || "").trim() || `${String(existing.form_key)}_${user.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}.pdf`;
   db.prepare(`
     UPDATE landlord_onboarding_forms
-    SET file_name = ?,
+    SET assigned_agent_id = COALESCE(assigned_agent_id, ?),
+        file_name = ?,
         reference_note = ?,
         status = 'Submitted',
         rejection_reason = '',
         submitted_at = datetime('now')
     WHERE id = ? AND landlord_id = ?
-  `).run(resolvedFileName, String(reference_note || "").trim(), Number(form_id), user.id);
+  `).run(agent?.id ?? null, resolvedFileName, String(reference_note || "").trim(), Number(form_id), user.id);
   db.prepare(`
-    INSERT INTO documents (title, category, owner_user_id, visibility, file_name, file_size, summary_content)
-    VALUES (?, 'Landlord Onboarding FICA', ?, 'both', ?, 'Uploaded', ?)
+    INSERT INTO documents (title, category, property_id, owner_user_id, visibility, file_name, file_size, summary_content)
+    VALUES (?, 'Landlord Onboarding FICA', ?, ?, 'both', ?, 'Uploaded', ?)
   `).run(
     `${user.name} \u2014 ${String(existing.form_title)}`,
+    agent?.property_id ?? null,
     user.id,
     resolvedFileName,
-    `Submitted by landlord ${user.name} (${user.email}) for verification.`
+    `Submitted by landlord ${user.name} (${user.email}) and routed to assigned agent ${agent?.name || "Managing Agent"} for verification & acceptance.`
+  );
+  db.prepare(`
+    INSERT INTO messages (
+      thread_subject, participant_user_id, sender_user_id, property_id, body,
+      is_read_by_agent, is_read_by_participant
+    ) VALUES (?, ?, ?, ?, ?, 0, 1)
+  `).run(
+    `Landlord Verification Submitted \u2014 ${user.name}`,
+    user.id,
+    user.id,
+    agent?.property_id ?? null,
+    `${user.name} submitted "${String(existing.form_title)}" (${resolvedFileName}) for your verification and acceptance. Open Landlords & Tenants to review and accept.`
   );
   const forms = db.prepare("SELECT * FROM landlord_onboarding_forms WHERE landlord_id = ? ORDER BY id ASC").all(user.id);
-  res.json({ ok: true, forms, summary: buildSummary(forms) });
+  res.json({
+    ok: true,
+    forms,
+    summary: buildSummary(forms),
+    routedToAgent: agent ? { id: agent.id, name: agent.name } : null
+  });
 });
 landlordOnboardingRouter.get("/all", requireRole("agent"), (req, res) => {
   const user = req.currentUser;
@@ -7632,10 +7689,12 @@ landlordOnboardingRouter.get("/all", requireRole("agent"), (req, res) => {
   const landlords = user.role === "agent" ? db.prepare(`
           SELECT DISTINCT u.id, u.name, u.email, u.phone, u.entity_name, u.fica_status
           FROM users u
-          JOIN properties p ON p.landlord_id = u.id
-          WHERE u.role = 'landlord' AND p.assigned_agent_id = ?
+          LEFT JOIN properties p ON p.landlord_id = u.id
+          LEFT JOIN landlord_onboarding_forms lof ON lof.landlord_id = u.id
+          WHERE u.role = 'landlord'
+            AND (p.assigned_agent_id = ? OR lof.assigned_agent_id = ?)
           ORDER BY u.name ASC
-        `).all(user.id) : db.prepare(`
+        `).all(user.id, user.id) : db.prepare(`
           SELECT id, name, email, phone, entity_name, fica_status
           FROM users
           WHERE role = 'landlord'
@@ -7644,9 +7703,12 @@ landlordOnboardingRouter.get("/all", requireRole("agent"), (req, res) => {
   const items = landlords.map((ll) => {
     const llId = Number(ll.id);
     ensureLandlordForms(llId);
+    const assignedAgent = resolveOriginatingAgent(llId);
     const forms = db.prepare("SELECT * FROM landlord_onboarding_forms WHERE landlord_id = ? ORDER BY id ASC").all(llId);
     return {
       landlord: ll,
+      assignedAgent: assignedAgent ? { id: assignedAgent.id, name: assignedAgent.name, branch: assignedAgent.branch } : null,
+      canVerify: user.role === "agent" && assignedAgent?.id === user.id,
       forms,
       summary: buildSummary(forms)
     };
@@ -7668,12 +7730,13 @@ landlordOnboardingRouter.put("/:formId/review", requireRole("agent"), (req, res)
     return;
   }
   const landlordId = Number(form.landlord_id);
-  if (user.role === "agent") {
-    const owns = db.prepare("SELECT 1 FROM properties WHERE landlord_id = ? AND assigned_agent_id = ? LIMIT 1").get(landlordId, user.id);
-    if (!owns) {
-      res.status(403).json({ error: "You do not manage properties for this landlord" });
-      return;
-    }
+  const assignedAgent = resolveOriginatingAgent(landlordId);
+  const targetAgentId = form.assigned_agent_id ? Number(form.assigned_agent_id) : assignedAgent?.id ?? null;
+  if (user.role !== "agent" || targetAgentId !== user.id) {
+    res.status(403).json({
+      error: `Only the assigned agent (${assignedAgent?.name || "Managing Agent"}) who brought in this landlord can verify and accept their forms.`
+    });
+    return;
   }
   if (status === "Verified") {
     db.prepare(`
@@ -7698,6 +7761,18 @@ landlordOnboardingRouter.put("/:formId/review", requireRole("agent"), (req, res)
   const summary = buildSummary(forms);
   if (summary.allVerified) {
     db.prepare("UPDATE users SET fica_status = 'Verified' WHERE id = ?").run(landlordId);
+    db.prepare(`
+      INSERT INTO messages (
+        thread_subject, participant_user_id, sender_user_id, property_id, body,
+        is_read_by_agent, is_read_by_participant
+      ) VALUES (?, ?, ?, ?, ?, 1, 0)
+    `).run(
+      "Landlord Verification Accepted \u2014 Dashboard Unlocked",
+      landlordId,
+      user.id,
+      assignedAgent?.property_id ?? null,
+      `All 5 required onboarding forms have been verified and accepted by ${user.name}. Your PropPulse SA Landlord Dashboard is now unlocked!`
+    );
   }
   res.json({ ok: true, summary });
 });
@@ -7705,12 +7780,12 @@ landlordOnboardingRouter.post("/landlord/:landlordId/verify-all-submitted", requ
   const user = req.currentUser;
   const landlordId = Number(req.params.landlordId);
   const db = getDb();
-  if (user.role === "agent") {
-    const owns = db.prepare("SELECT 1 FROM properties WHERE landlord_id = ? AND assigned_agent_id = ? LIMIT 1").get(landlordId, user.id);
-    if (!owns) {
-      res.status(403).json({ error: "You do not manage properties for this landlord" });
-      return;
-    }
+  const assignedAgent = resolveOriginatingAgent(landlordId);
+  if (user.role !== "agent" || assignedAgent?.id !== user.id) {
+    res.status(403).json({
+      error: `Only the assigned agent (${assignedAgent?.name || "Managing Agent"}) can verify and accept this landlord's forms.`
+    });
+    return;
   }
   const upd = db.prepare(`
     UPDATE landlord_onboarding_forms
@@ -7724,6 +7799,18 @@ landlordOnboardingRouter.post("/landlord/:landlordId/verify-all-submitted", requ
   const summary = buildSummary(forms);
   if (summary.allVerified) {
     db.prepare("UPDATE users SET fica_status = 'Verified' WHERE id = ?").run(landlordId);
+    db.prepare(`
+      INSERT INTO messages (
+        thread_subject, participant_user_id, sender_user_id, property_id, body,
+        is_read_by_agent, is_read_by_participant
+      ) VALUES (?, ?, ?, ?, ?, 1, 0)
+    `).run(
+      "Landlord Verification Accepted \u2014 Dashboard Unlocked",
+      landlordId,
+      user.id,
+      assignedAgent?.property_id ?? null,
+      `All 5 required onboarding forms have been verified and accepted by ${user.name}. Your PropPulse SA Landlord Dashboard is now unlocked!`
+    );
   }
   res.json({ ok: true, verifiedNow: Number(upd.changes), summary });
 });

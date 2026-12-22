@@ -86,7 +86,9 @@ export function LandlordOnboardingGate({ onUnlocked }: { onUnlocked: () => void 
         }
       );
       setData((prev) => (prev ? { ...prev, forms: res.forms, summary: res.summary } : prev));
-      showToast(`Submitted "${form.form_title}" — now awaiting verification.`);
+      showToast(
+        `Submitted "${form.form_title}" — sent to ${data?.assignedAgent?.name || 'your assigned agent'} for verification & acceptance.`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Submission failed', 'error');
     } finally {
@@ -141,7 +143,7 @@ export function LandlordOnboardingGate({ onUnlocked }: { onUnlocked: () => void 
             Complete &amp; Verify Your Required Landlord Forms
           </h1>
           <p className="text-sm text-slate-300 max-w-2xl leading-relaxed">
-            Before you can access your Landlord Owner Dashboard, South African PPRA &amp; FICA regulations require all <strong>{summary.total} mandatory forms</strong> below to be submitted and verified by your Managing Agent or Agency Principal.
+            Before you can access your Landlord Owner Dashboard, South African PPRA &amp; FICA regulations require all <strong>{summary.total} mandatory forms</strong> below to be submitted and verified &amp; accepted by your assigned agent{assignedAgent ? <> (<strong>{assignedAgent.name}</strong>, {assignedAgent.branch})</> : ''}.
           </p>
 
           {/* 3-Step Visual Progress */}
@@ -221,8 +223,7 @@ export function LandlordOnboardingGate({ onUnlocked }: { onUnlocked: () => void 
               <div className="flex items-start gap-2">
                 <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>All {summary.total} forms submitted!</strong> Your forms are now in the verification queue for{' '}
-                  <strong>{assignedAgent?.name || 'your Managing Agent / Agency Principal'}</strong>. Once verified, click <strong>Check Verification Status</strong> (or sign back in) to unlock your Landlord Dashboard.
+                  <strong>All {summary.total} forms sent to {assignedAgent?.name || 'your assigned agent'}!</strong> Your agent must verify and accept each submitted form before your Landlord Dashboard unlocks. Once accepted, click <strong>Check Verification Status</strong> (or sign back in) to enter.
                 </span>
               </div>
               {assignedAgent && (

@@ -13,6 +13,12 @@ interface LandlordVerificationEntry {
     entity_name: string;
     fica_status: string;
   };
+  assignedAgent?: {
+    id: number;
+    name: string;
+    branch: string;
+  } | null;
+  canVerify?: boolean;
   forms: LandlordOnboardingFormItem[];
   summary: {
     total: number;
@@ -104,13 +110,13 @@ export function LandlordVerificationQueue({ compact = false }: { compact?: boole
             )}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Landlords cannot access their dashboard until all 5 required forms are submitted and verified here.
+            Submitted landlord forms are sent directly to the assigned agent who brought in the landlord. That agent must verify and accept all 5 forms to unlock the landlord’s dashboard.
           </p>
         </div>
       </div>
 
       <div className={`space-y-2.5 ${compact ? 'max-h-80 overflow-y-auto pr-1' : ''}`}>
-        {items.map(({ landlord, forms, summary }) => {
+        {items.map(({ landlord, assignedAgent, canVerify, forms, summary }) => {
           const submittedWaiting = forms.filter((f) => f.status === 'Submitted').length;
           const isExpanded = expandedId === landlord.id || submittedWaiting > 0;
 
@@ -139,12 +145,13 @@ export function LandlordVerificationQueue({ compact = false }: { compact?: boole
                     )}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Submitted: {summary.submittedCount}/{summary.total} • Verified: {summary.verifiedCount}/{summary.total}
+                    Submitted: {summary.submittedCount}/{summary.total} • Verified &amp; Accepted: {summary.verifiedCount}/{summary.total}
+                    {assignedAgent ? ` • Assigned Agent: ${assignedAgent.name} (${assignedAgent.branch})` : ''}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {submittedWaiting > 0 && (
+                  {canVerify && submittedWaiting > 0 && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -153,8 +160,13 @@ export function LandlordVerificationQueue({ compact = false }: { compact?: boole
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs"
                     >
-                      <CheckCheck className="w-3.5 h-3.5" /> Verify All ({submittedWaiting})
+                      <CheckCheck className="w-3.5 h-3.5" /> Verify &amp; Accept All ({submittedWaiting})
                     </button>
+                  )}
+                  {!canVerify && submittedWaiting > 0 && assignedAgent && (
+                    <span className="px-2.5 py-1 rounded-lg bg-violet-50 border border-violet-200 text-violet-800 text-[11px] font-bold">
+                      Awaiting {assignedAgent.name}
+                    </span>
                   )}
                 </div>
               </div>
@@ -180,16 +192,16 @@ export function LandlordVerificationQueue({ compact = false }: { compact?: boole
                       <div className="flex items-center gap-1.5 shrink-0">
                         {f.status === 'Verified' ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" /> Verified
+                            <CheckCircle2 className="w-3 h-3" /> Verified &amp; Accepted
                           </span>
-                        ) : f.status === 'Submitted' ? (
+                        ) : f.status === 'Submitted' && canVerify ? (
                           <>
                             <button
                               type="button"
                               onClick={() => handleReview(f.id, 'Verified')}
                               className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
                             >
-                              <CheckCircle2 className="w-3 h-3" /> Verify
+                              <CheckCircle2 className="w-3 h-3" /> Verify &amp; Accept
                             </button>
                             <button
                               type="button"
@@ -199,6 +211,10 @@ export function LandlordVerificationQueue({ compact = false }: { compact?: boole
                               <XCircle className="w-3 h-3" /> Reject
                             </button>
                           </>
+                        ) : f.status === 'Submitted' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                            Sent to {assignedAgent?.name || 'Agent'}
+                          </span>
                         ) : f.status === 'Rejected' ? (
                           <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[11px] font-bold">
                             Rejected
