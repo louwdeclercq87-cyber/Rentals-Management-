@@ -100,6 +100,10 @@ propertiesRouter.get('/:id/360', requireRole('agent'), (req: AuthedRequest, res)
     res.status(403).json({ error: 'You do not manage this property' });
     return;
   }
+  if (user.role === 'agency' && Number(property.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: 'This property belongs to another agency' });
+    return;
+  }
 
   const units = db.prepare(`
     SELECT un.*,
@@ -304,6 +308,17 @@ propertiesRouter.put('/:id', requireRole('agent'), (req: AuthedRequest, res) => 
   } = req.body as Record<string, unknown>;
 
   const db = getDb();
+  const user = req.currentUser!;
+  const existing = db.prepare('SELECT agency_id, assigned_agent_id FROM properties WHERE id = ?').get(propId) as { agency_id: number; assigned_agent_id: number | null } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Property not found' });
+    return;
+  }
+  if (user.role === 'agency' && Number(existing.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: 'This property belongs to another agency' });
+    return;
+  }
+
   db.prepare(`
     UPDATE properties
     SET name = COALESCE(?, name),

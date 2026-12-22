@@ -255,8 +255,9 @@ agencyRouter.put('/agents/:id', requireRole('agency'), (req: AuthedRequest, res)
   const agentId = Number(req.params.id);
   const { branch, agent_split_pct, monthly_target, ffc_number, ffc_expiry_date, phone } = req.body as Record<string, unknown>;
   const db = getDb();
+  const agencyId = req.currentUser!.agency_id || 1;
 
-  db.prepare(`
+  const updated = db.prepare(`
     UPDATE users
     SET branch = COALESCE(?, branch),
         agent_split_pct = COALESCE(?, agent_split_pct),
@@ -264,7 +265,7 @@ agencyRouter.put('/agents/:id', requireRole('agency'), (req: AuthedRequest, res)
         id_or_reg_number = COALESCE(?, id_or_reg_number),
         ffc_expiry_date = COALESCE(?, ffc_expiry_date),
         phone = COALESCE(?, phone)
-    WHERE id = ? AND role = 'agent'
+    WHERE id = ? AND role = 'agent' AND agency_id = ?
   `).run(
     branch !== undefined ? String(branch) : null,
     agent_split_pct !== undefined ? Number(agent_split_pct) : null,
@@ -272,8 +273,14 @@ agencyRouter.put('/agents/:id', requireRole('agency'), (req: AuthedRequest, res)
     ffc_number !== undefined ? String(ffc_number) : null,
     ffc_expiry_date !== undefined ? String(ffc_expiry_date) : null,
     phone !== undefined ? String(phone) : null,
-    agentId
+    agentId,
+    agencyId
   );
+
+  if (Number(updated.changes) === 0) {
+    res.status(404).json({ error: 'Agent not found in this agency' });
+    return;
+  }
 
   res.json({ ok: true });
 });
@@ -287,7 +294,14 @@ agencyRouter.put('/properties/:id/assign', requireRole('agency'), (req: AuthedRe
   }
 
   const db = getDb();
-  db.prepare('UPDATE properties SET assigned_agent_id = ? WHERE id = ?').run(Number(assigned_agent_id), propertyId);
+  const agencyId = req.currentUser!.agency_id || 1;
+  const property = db.prepare('SELECT id FROM properties WHERE id = ? AND agency_id = ?').get(propertyId, agencyId);
+  const agent = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'agent' AND agency_id = ?").get(Number(assigned_agent_id), agencyId);
+  if (!property || !agent) {
+    res.status(404).json({ error: 'Property or agent not found in this agency' });
+    return;
+  }
+  db.prepare('UPDATE properties SET assigned_agent_id = ? WHERE id = ? AND agency_id = ?').run(Number(assigned_agent_id), propertyId, agencyId);
   res.json({ ok: true });
 });
 

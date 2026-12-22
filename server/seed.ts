@@ -1334,17 +1334,20 @@ export function seedVerifiedDemoLandlord(db: DatabaseSync): void {
       )
     `).run();
     sophia = { id: Number(res.lastInsertRowid) };
+  }
 
-    // Assign Claremont Heritage House (active occupied home) & its active lease + statement to Sophia so her dashboard is immediately populated
-    db.prepare("UPDATE properties SET landlord_id = ? WHERE name = 'Claremont Heritage House'").run(sophia.id);
-    db.prepare(`
-      UPDATE leases SET landlord_id = ?
-      WHERE unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.name = 'Claremont Heritage House')
-    `).run(sophia.id);
-    db.prepare(`
-      UPDATE landlord_statements SET landlord_id = ?
-      WHERE statement_number = 'STMT-2026-12-KRUGER'
-    `).run(sophia.id);
+  // Earlier demo seeding moved Claremont Heritage House and its lease onto Sophia.
+  // Put that occupied house back on Dr. Gerhard Kruger; his December statement never moved.
+  const kruger = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'gerhard@krugertrust.co.za'").get() as { id: number } | undefined;
+  if (kruger && sophia) {
+    const stolen = db.prepare("SELECT id FROM properties WHERE name = 'Claremont Heritage House' AND landlord_id = ?").get(sophia.id) as { id: number } | undefined;
+    if (stolen) {
+      db.prepare('UPDATE properties SET landlord_id = ? WHERE id = ?').run(kruger.id, stolen.id);
+      db.prepare(`
+        UPDATE leases SET landlord_id = ?
+        WHERE landlord_id = ? AND unit_id IN (SELECT id FROM units WHERE property_id = ?)
+      `).run(kruger.id, sophia.id, stolen.id);
+    }
   }
 
   // Ensure all 5 mandatory onboarding forms exist and are already Verified & Accepted by her originating agent

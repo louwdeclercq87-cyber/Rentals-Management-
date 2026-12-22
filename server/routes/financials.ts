@@ -132,7 +132,12 @@ financialsRouter.post('/rent-run', requireRole('agent'), (req: AuthedRequest, re
         JOIN properties p ON p.id = un.property_id
         WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
       `).all(req.currentUser!.id) as Array<Record<string, unknown>>)
-    : (db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all() as Array<Record<string, unknown>>);
+    : (db.prepare(`
+        SELECT l.* FROM leases l
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ? AND l.status != 'Ended'
+      `).all(req.currentUser!.agency_id || 1) as Array<Record<string, unknown>>);
 
   let createdCount = 0;
   const checkStmt = db.prepare('SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?');
@@ -297,7 +302,15 @@ financialsRouter.post('/statements/generate', requireRole('agent'), (req: Authed
   const period = billing_period || '2026-12';
   const db = getDb();
 
-  const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all() as Array<Record<string, unknown>>;
+  const user = req.currentUser!;
+  const landlords = (user.role === 'agent'
+    ? db.prepare(`
+        SELECT DISTINCT u.* FROM users u
+        JOIN properties p ON p.landlord_id = u.id
+        WHERE u.role = 'landlord' AND p.assigned_agent_id = ?
+      `).all(user.id)
+    : db.prepare("SELECT * FROM users WHERE role = 'landlord' AND agency_id = ?").all(user.agency_id || 1)
+  ) as Array<Record<string, unknown>>;
   let generated = 0;
 
   for (const ld of landlords) {
@@ -349,6 +362,35 @@ financialsRouter.post('/statements/:id/payout', requireRole('agent'), (req: Auth
   const id = Number(req.params.id);
   const { payout_reference, payout_date } = req.body as { payout_reference?: string; payout_date?: string };
   const db = getDb();
+  const user = req.currentUser!;
+  const statement = db.prepare(`
+    SELECT ls.id, u.agency_id
+    FROM landlord_statements ls
+    JOIN users u ON u.id = ls.landlord_id
+    WHERE ls.id = ?
+  `).get(id) as { id: number; agency_id: number } | undefined;
+  if (!statement) {
+    res.status(404).json({ error: 'Statement not found' });
+    return;
+  }
+  if (Number(statement.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: 'This statement belongs to another agency' });
+    return;
+  }
+  if (user.role === 'agent') {
+    const managed = db.prepare(`
+      SELECT 1 AS ok
+      FROM landlord_statements ls
+      JOIN properties p ON p.landlord_id = ls.landlord_id
+      WHERE ls.id = ? AND p.assigned_agent_id = ?
+      LIMIT 1
+    `).get(id, user.id);
+    if (!managed) {
+      res.status(403).json({ error: 'You do not manage this landlord' });
+      return;
+    }
+  }
+
   const ref = payout_reference || `EFT-OUT-${Date.now().toString().slice(-6)}`;
   const date = payout_date || new Date().toISOString().slice(0, 10);
 

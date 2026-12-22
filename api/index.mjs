@@ -2579,15 +2579,17 @@ function seedVerifiedDemoLandlord(db) {
       )
     `).run();
     sophia = { id: Number(res.lastInsertRowid) };
-    db.prepare("UPDATE properties SET landlord_id = ? WHERE name = 'Claremont Heritage House'").run(sophia.id);
-    db.prepare(`
-      UPDATE leases SET landlord_id = ?
-      WHERE unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.name = 'Claremont Heritage House')
-    `).run(sophia.id);
-    db.prepare(`
-      UPDATE landlord_statements SET landlord_id = ?
-      WHERE statement_number = 'STMT-2026-12-KRUGER'
-    `).run(sophia.id);
+  }
+  const kruger = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'gerhard@krugertrust.co.za'").get();
+  if (kruger && sophia) {
+    const stolen = db.prepare("SELECT id FROM properties WHERE name = 'Claremont Heritage House' AND landlord_id = ?").get(sophia.id);
+    if (stolen) {
+      db.prepare("UPDATE properties SET landlord_id = ? WHERE id = ?").run(kruger.id, stolen.id);
+      db.prepare(`
+        UPDATE leases SET landlord_id = ?
+        WHERE landlord_id = ? AND unit_id IN (SELECT id FROM units WHERE property_id = ?)
+      `).run(kruger.id, sophia.id, stolen.id);
+    }
   }
   const agentRow = db.prepare(`
     SELECT ag.id, ag.name
@@ -3761,6 +3763,10 @@ propertiesRouter.get("/:id/360", requireRole("agent"), (req, res) => {
     res.status(403).json({ error: "You do not manage this property" });
     return;
   }
+  if (user.role === "agency" && Number(property.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: "This property belongs to another agency" });
+    return;
+  }
   const units = db.prepare(`
     SELECT un.*,
            l.id AS active_lease_id, l.lease_code, l.monthly_rent AS lease_rent,
@@ -3963,6 +3969,16 @@ propertiesRouter.put("/:id", requireRole("agent"), (req, res) => {
     access_notes
   } = req.body;
   const db = getDb();
+  const user = req.currentUser;
+  const existing = db.prepare("SELECT agency_id, assigned_agent_id FROM properties WHERE id = ?").get(propId);
+  if (!existing) {
+    res.status(404).json({ error: "Property not found" });
+    return;
+  }
+  if (user.role === "agency" && Number(existing.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: "This property belongs to another agency" });
+    return;
+  }
   db.prepare(`
     UPDATE properties
     SET name = COALESCE(?, name),
@@ -4123,7 +4139,7 @@ var applicationsRouter = Router4();
 applicationsRouter.get("/", requireRole("agent", "landlord"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
-  const whereClause = user.role === "landlord" ? "WHERE p.landlord_id = ?" : user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "";
+  const whereClause = user.role === "landlord" ? "WHERE p.landlord_id = ?" : user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "WHERE p.agency_id = ?";
   const sql = `
     SELECT a.*,
            un.unit_number, un.unit_type, un.market_rent, un.deposit_required,
@@ -4142,7 +4158,7 @@ applicationsRouter.get("/", requireRole("agent", "landlord"), (req, res) => {
     ${whereClause}
     ORDER BY a.created_at DESC
   `;
-  const rows = user.role === "landlord" || user.role === "agent" ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const rows = user.role === "agency" ? db.prepare(sql).all(user.agency_id || 1) : db.prepare(sql).all(user.id);
   res.json({ applications: rows });
 });
 applicationsRouter.post("/", requireRole("agent"), (req, res) => {
@@ -4453,7 +4469,10 @@ leasesRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -4738,7 +4757,12 @@ financialsRouter.post("/rent-run", requireRole("agent"), (req, res) => {
         JOIN units un ON un.id = l.unit_id
         JOIN properties p ON p.id = un.property_id
         WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
-      `).all(req.currentUser.id) : db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all();
+      `).all(req.currentUser.id) : db.prepare(`
+        SELECT l.* FROM leases l
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ? AND l.status != 'Ended'
+      `).all(req.currentUser.agency_id || 1);
   let createdCount = 0;
   const checkStmt = db.prepare("SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?");
   const insertStmt = db.prepare(`
@@ -4876,7 +4900,12 @@ financialsRouter.post("/statements/generate", requireRole("agent"), (req, res) =
   const { billing_period } = req.body;
   const period = billing_period || "2026-12";
   const db = getDb();
-  const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all();
+  const user = req.currentUser;
+  const landlords = user.role === "agent" ? db.prepare(`
+        SELECT DISTINCT u.* FROM users u
+        JOIN properties p ON p.landlord_id = u.id
+        WHERE u.role = 'landlord' AND p.assigned_agent_id = ?
+      `).all(user.id) : db.prepare("SELECT * FROM users WHERE role = 'landlord' AND agency_id = ?").all(user.agency_id || 1);
   let generated = 0;
   for (const ld of landlords) {
     const ldId = Number(ld.id);
@@ -4920,6 +4949,34 @@ financialsRouter.post("/statements/:id/payout", requireRole("agent"), (req, res)
   const id = Number(req.params.id);
   const { payout_reference, payout_date } = req.body;
   const db = getDb();
+  const user = req.currentUser;
+  const statement = db.prepare(`
+    SELECT ls.id, u.agency_id
+    FROM landlord_statements ls
+    JOIN users u ON u.id = ls.landlord_id
+    WHERE ls.id = ?
+  `).get(id);
+  if (!statement) {
+    res.status(404).json({ error: "Statement not found" });
+    return;
+  }
+  if (Number(statement.agency_id || 1) !== Number(user.agency_id || 1)) {
+    res.status(403).json({ error: "This statement belongs to another agency" });
+    return;
+  }
+  if (user.role === "agent") {
+    const managed = db.prepare(`
+      SELECT 1 AS ok
+      FROM landlord_statements ls
+      JOIN properties p ON p.landlord_id = ls.landlord_id
+      WHERE ls.id = ? AND p.assigned_agent_id = ?
+      LIMIT 1
+    `).get(id, user.id);
+    if (!managed) {
+      res.status(403).json({ error: "You do not manage this landlord" });
+      return;
+    }
+  }
   const ref = payout_reference || `EFT-OUT-${Date.now().toString().slice(-6)}`;
   const date = payout_date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   db.prepare(`
@@ -4938,7 +4995,10 @@ maintenanceRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -5127,7 +5187,10 @@ inspectionsRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -6534,7 +6597,8 @@ agencyRouter.put("/agents/:id", requireRole("agency"), (req, res) => {
   const agentId = Number(req.params.id);
   const { branch, agent_split_pct, monthly_target, ffc_number, ffc_expiry_date, phone } = req.body;
   const db = getDb();
-  db.prepare(`
+  const agencyId = req.currentUser.agency_id || 1;
+  const updated = db.prepare(`
     UPDATE users
     SET branch = COALESCE(?, branch),
         agent_split_pct = COALESCE(?, agent_split_pct),
@@ -6542,7 +6606,7 @@ agencyRouter.put("/agents/:id", requireRole("agency"), (req, res) => {
         id_or_reg_number = COALESCE(?, id_or_reg_number),
         ffc_expiry_date = COALESCE(?, ffc_expiry_date),
         phone = COALESCE(?, phone)
-    WHERE id = ? AND role = 'agent'
+    WHERE id = ? AND role = 'agent' AND agency_id = ?
   `).run(
     branch !== void 0 ? String(branch) : null,
     agent_split_pct !== void 0 ? Number(agent_split_pct) : null,
@@ -6550,8 +6614,13 @@ agencyRouter.put("/agents/:id", requireRole("agency"), (req, res) => {
     ffc_number !== void 0 ? String(ffc_number) : null,
     ffc_expiry_date !== void 0 ? String(ffc_expiry_date) : null,
     phone !== void 0 ? String(phone) : null,
-    agentId
+    agentId,
+    agencyId
   );
+  if (Number(updated.changes) === 0) {
+    res.status(404).json({ error: "Agent not found in this agency" });
+    return;
+  }
   res.json({ ok: true });
 });
 agencyRouter.put("/properties/:id/assign", requireRole("agency"), (req, res) => {
@@ -6562,7 +6631,14 @@ agencyRouter.put("/properties/:id/assign", requireRole("agency"), (req, res) => 
     return;
   }
   const db = getDb();
-  db.prepare("UPDATE properties SET assigned_agent_id = ? WHERE id = ?").run(Number(assigned_agent_id), propertyId);
+  const agencyId = req.currentUser.agency_id || 1;
+  const property = db.prepare("SELECT id FROM properties WHERE id = ? AND agency_id = ?").get(propertyId, agencyId);
+  const agent = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'agent' AND agency_id = ?").get(Number(assigned_agent_id), agencyId);
+  if (!property || !agent) {
+    res.status(404).json({ error: "Property or agent not found in this agency" });
+    return;
+  }
+  db.prepare("UPDATE properties SET assigned_agent_id = ? WHERE id = ? AND agency_id = ?").run(Number(assigned_agent_id), propertyId, agencyId);
   res.json({ ok: true });
 });
 agencyRouter.put("/settings", requireRole("agency"), (req, res) => {
