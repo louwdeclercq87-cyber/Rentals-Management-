@@ -489,5 +489,22 @@ export function createSchema(db: DatabaseSync): void {
       verified_at TEXT NOT NULL DEFAULT '',
       UNIQUE(tenant_id, form_key)
     );
+
+    CREATE TABLE IF NOT EXISTS agent_invitations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      agency_id INTEGER NOT NULL DEFAULT 1,
+      invited_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      invited_by_name TEXT NOT NULL DEFAULT '',
+      agent_name TEXT NOT NULL,
+      agent_email TEXT NOT NULL,
+      branch TEXT NOT NULL DEFAULT '',
+      agent_split_pct REAL NOT NULL DEFAULT 60.0,
+      monthly_target REAL NOT NULL DEFAULT 15000.0,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Accepted', 'Revoked')),
+      accepted_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      accepted_at TEXT NOT NULL DEFAULT ''
+    );
   `);
 }

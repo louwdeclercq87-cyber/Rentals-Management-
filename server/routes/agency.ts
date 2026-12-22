@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import { getDb } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
@@ -467,4 +468,91 @@ agencyRouter.get('/agents/:id/summary', requireRole('agency'), (req: AuthedReque
     recentViewings,
     recentWorkLogs,
   });
+});
+
+// ============================================================================
+// PRINCIPAL-ONLY AGENT INVITATIONS (EMAIL & SIGN-UP LINK)
+// ============================================================================
+
+agencyRouter.get('/invitations', requireRole('agency'), (req: AuthedRequest, res) => {
+  const agencyId = req.currentUser!.agency_id || 1;
+  const db = getDb();
+
+  const invitations = db.prepare(`
+    SELECT ai.*, s.trading_as
+    FROM agent_invitations ai
+    LEFT JOIN agency_settings s ON s.id = ai.agency_id
+    WHERE ai.agency_id = ?
+    ORDER BY ai.created_at DESC, ai.id DESC
+  `).all(agencyId);
+
+  res.json({ invitations });
+});
+
+agencyRouter.post('/invitations', requireRole('agency'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const agencyId = user.agency_id || 1;
+  const { agent_name, agent_email, branch, agent_split_pct, monthly_target } = req.body as {
+    agent_name?: string;
+    agent_email?: string;
+    branch?: string;
+    agent_split_pct?: number | string;
+    monthly_target?: number | string;
+  };
+
+  if (!agent_name?.trim() || !agent_email?.trim()) {
+    res.status(400).json({ error: 'Agent full name and email address are required' });
+    return;
+  }
+
+  const cleanEmail = agent_email.trim().toLowerCase();
+  const db = getDb();
+
+  const existingUser = db.prepare('SELECT id, name FROM users WHERE LOWER(email) = ?').get(cleanEmail) as { id: number; name: string } | undefined;
+  if (existingUser) {
+    res.status(409).json({ error: `An account with ${cleanEmail} already exists (${existingUser.name}).` });
+    return;
+  }
+
+  const agency = db.prepare('SELECT trading_as, headquarters FROM agency_settings WHERE id = ?').get(agencyId) as { trading_as?: string; headquarters?: string } | undefined;
+  const agencyName = agency?.trading_as || user.entity_name || 'PropPulse SA';
+  const token = crypto.randomBytes(10).toString('hex');
+
+  const result = db.prepare(`
+    INSERT INTO agent_invitations (
+      token, agency_id, invited_by_user_id, invited_by_name, agent_name, agent_email,
+      branch, agent_split_pct, monthly_target, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+  `).run(
+    token,
+    agencyId,
+    user.id,
+    user.name,
+    agent_name.trim(),
+    cleanEmail,
+    String(branch || user.branch || 'Main Branch').trim(),
+    Number(agent_split_pct || 60),
+    Number(monthly_target || 15000)
+  );
+
+  const invitation = db.prepare('SELECT * FROM agent_invitations WHERE id = ?').get(Number(result.lastInsertRowid));
+  res.status(201).json({
+    invitation,
+    agencyName,
+    invitePath: `/?agentInvite=${token}`,
+  });
+});
+
+agencyRouter.delete('/invitations/:id', requireRole('agency'), (req: AuthedRequest, res) => {
+  const agencyId = req.currentUser!.agency_id || 1;
+  const id = Number(req.params.id);
+  const db = getDb();
+
+  db.prepare(`
+    UPDATE agent_invitations
+    SET status = 'Revoked'
+    WHERE id = ? AND agency_id = ? AND status = 'Pending'
+  `).run(id, agencyId);
+
+  res.json({ ok: true });
 });

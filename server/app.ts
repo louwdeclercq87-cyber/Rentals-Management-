@@ -14,6 +14,7 @@ import { leadsRouter } from './routes/leads.ts';
 import { agencyRouter } from './routes/agency.ts';
 import { workRouter } from './routes/work.ts';
 import { shareLinksRouter } from './routes/shareLinks.ts';
+import { agentInvitesRouter } from './routes/agentInvites.ts';
 import { formsRouter } from './routes/forms.ts';
 import { landlordOnboardingRouter } from './routes/landlordOnboarding.ts';
 import { tenantOnboardingRouter } from './routes/tenantOnboarding.ts';
@@ -35,6 +36,7 @@ export function createApiApp(): express.Express {
 
   app.use('/api/auth', authRouter);
   app.use('/api/share-links', shareLinksRouter);
+  app.use('/api/agent-invites', agentInvitesRouter);
 
   // Protected / Role-Scoped API routes
   app.use('/api/dashboard', attachUser, dashboardRouter);

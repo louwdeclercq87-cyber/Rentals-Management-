@@ -499,6 +499,23 @@ function createSchema(db) {
       verified_at TEXT NOT NULL DEFAULT '',
       UNIQUE(tenant_id, form_key)
     );
+
+    CREATE TABLE IF NOT EXISTS agent_invitations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      agency_id INTEGER NOT NULL DEFAULT 1,
+      invited_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      invited_by_name TEXT NOT NULL DEFAULT '',
+      agent_name TEXT NOT NULL,
+      agent_email TEXT NOT NULL,
+      branch TEXT NOT NULL DEFAULT '',
+      agent_split_pct REAL NOT NULL DEFAULT 60.0,
+      monthly_target REAL NOT NULL DEFAULT 15000.0,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Accepted', 'Revoked')),
+      accepted_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      accepted_at TEXT NOT NULL DEFAULT ''
+    );
   `);
 }
 
@@ -2971,6 +2988,7 @@ function resetDemoDb() {
   const db = getDb();
   db.exec("PRAGMA foreign_keys = OFF;");
   const tables = [
+    "agent_invitations",
     "tenant_onboarding_forms",
     "landlord_onboarding_forms",
     "google_drive_connections",
@@ -6296,6 +6314,7 @@ leadsRouter.get("/calendar.ics", (_req, res) => {
 
 // server/routes/agency.ts
 import { Router as Router11 } from "express";
+import crypto from "node:crypto";
 var agencyRouter = Router11();
 agencyRouter.get("/overview", requireRole("agency"), (req, res) => {
   const db = getDb();
@@ -6718,6 +6737,70 @@ agencyRouter.get("/agents/:id/summary", requireRole("agency"), (req, res) => {
     recentWorkLogs
   });
 });
+agencyRouter.get("/invitations", requireRole("agency"), (req, res) => {
+  const agencyId = req.currentUser.agency_id || 1;
+  const db = getDb();
+  const invitations = db.prepare(`
+    SELECT ai.*, s.trading_as
+    FROM agent_invitations ai
+    LEFT JOIN agency_settings s ON s.id = ai.agency_id
+    WHERE ai.agency_id = ?
+    ORDER BY ai.created_at DESC, ai.id DESC
+  `).all(agencyId);
+  res.json({ invitations });
+});
+agencyRouter.post("/invitations", requireRole("agency"), (req, res) => {
+  const user = req.currentUser;
+  const agencyId = user.agency_id || 1;
+  const { agent_name, agent_email, branch, agent_split_pct, monthly_target } = req.body;
+  if (!agent_name?.trim() || !agent_email?.trim()) {
+    res.status(400).json({ error: "Agent full name and email address are required" });
+    return;
+  }
+  const cleanEmail = agent_email.trim().toLowerCase();
+  const db = getDb();
+  const existingUser = db.prepare("SELECT id, name FROM users WHERE LOWER(email) = ?").get(cleanEmail);
+  if (existingUser) {
+    res.status(409).json({ error: `An account with ${cleanEmail} already exists (${existingUser.name}).` });
+    return;
+  }
+  const agency = db.prepare("SELECT trading_as, headquarters FROM agency_settings WHERE id = ?").get(agencyId);
+  const agencyName = agency?.trading_as || user.entity_name || "PropPulse SA";
+  const token = crypto.randomBytes(10).toString("hex");
+  const result = db.prepare(`
+    INSERT INTO agent_invitations (
+      token, agency_id, invited_by_user_id, invited_by_name, agent_name, agent_email,
+      branch, agent_split_pct, monthly_target, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+  `).run(
+    token,
+    agencyId,
+    user.id,
+    user.name,
+    agent_name.trim(),
+    cleanEmail,
+    String(branch || user.branch || "Main Branch").trim(),
+    Number(agent_split_pct || 60),
+    Number(monthly_target || 15e3)
+  );
+  const invitation = db.prepare("SELECT * FROM agent_invitations WHERE id = ?").get(Number(result.lastInsertRowid));
+  res.status(201).json({
+    invitation,
+    agencyName,
+    invitePath: `/?agentInvite=${token}`
+  });
+});
+agencyRouter.delete("/invitations/:id", requireRole("agency"), (req, res) => {
+  const agencyId = req.currentUser.agency_id || 1;
+  const id = Number(req.params.id);
+  const db = getDb();
+  db.prepare(`
+    UPDATE agent_invitations
+    SET status = 'Revoked'
+    WHERE id = ? AND agency_id = ? AND status = 'Pending'
+  `).run(id, agencyId);
+  res.json({ ok: true });
+});
 
 // server/routes/work.ts
 import { Router as Router12 } from "express";
@@ -6847,7 +6930,7 @@ workRouter.delete("/:id", requireRole("agent", "agency"), (req, res) => {
 });
 
 // server/routes/shareLinks.ts
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 import { Router as Router13 } from "express";
 var shareLinksRouter = Router13();
 var DEFAULT_REQUIRED_DOCS = [
@@ -6913,7 +6996,7 @@ shareLinksRouter.post("/", attachUser, requireRole("agent"), (req, res) => {
     return;
   }
   const cleanedDocs = Array.isArray(required_docs) && required_docs.length > 0 ? required_docs.map((d) => String(d).trim()).filter(Boolean) : [...DEFAULT_REQUIRED_DOCS];
-  const token = `pp-${crypto.randomBytes(4).toString("hex")}`;
+  const token = `pp-${crypto2.randomBytes(4).toString("hex")}`;
   const resolvedUnitId = unit_id ? Number(unit_id) : null;
   const result = db.prepare(`
     INSERT INTO property_share_links (
@@ -7299,9 +7382,129 @@ shareLinksRouter.post("/public/:token/request-viewing", (req, res) => {
   res.status(201).json({ ok: true, viewingId: Number(pvRes.lastInsertRowid) });
 });
 
-// server/routes/forms.ts
+// server/routes/agentInvites.ts
 import { Router as Router14 } from "express";
-var formsRouter = Router14();
+var agentInvitesRouter = Router14();
+agentInvitesRouter.get("/:token", (req, res) => {
+  const token = String(req.params.token || "").trim();
+  if (!token) {
+    res.status(400).json({ error: "Invitation token is required" });
+    return;
+  }
+  const db = getDb();
+  const invite = db.prepare(`
+    SELECT ai.*,
+           s.agency_name, s.trading_as, s.headquarters, s.principal_email
+    FROM agent_invitations ai
+    LEFT JOIN agency_settings s ON s.id = ai.agency_id
+    WHERE ai.token = ?
+  `).get(token);
+  if (!invite) {
+    res.status(404).json({ error: "This agent invitation link is invalid or has expired." });
+    return;
+  }
+  res.json({
+    invitation: {
+      id: invite.id,
+      token: invite.token,
+      agency_id: invite.agency_id,
+      agency_name: invite.agency_name || "PropPulse SA",
+      trading_as: invite.trading_as || "PropPulse SA",
+      headquarters: invite.headquarters || "",
+      invited_by_name: invite.invited_by_name,
+      agent_name: invite.agent_name,
+      agent_email: invite.agent_email,
+      branch: invite.branch,
+      agent_split_pct: invite.agent_split_pct,
+      monthly_target: invite.monthly_target,
+      status: invite.status,
+      created_at: invite.created_at,
+      accepted_at: invite.accepted_at
+    }
+  });
+});
+agentInvitesRouter.post("/:token/signup", (req, res) => {
+  const token = String(req.params.token || "").trim();
+  const { name, phone, ffc_number, ffc_expiry_date, password } = req.body;
+  if (!password || password.trim().length < 4) {
+    res.status(400).json({ error: "Please choose a password (at least 4 characters)." });
+    return;
+  }
+  const db = getDb();
+  const invite = db.prepare(`
+    SELECT ai.*, s.trading_as, s.agency_name
+    FROM agent_invitations ai
+    LEFT JOIN agency_settings s ON s.id = ai.agency_id
+    WHERE ai.token = ?
+  `).get(token);
+  if (!invite) {
+    res.status(404).json({ error: "Invitation link not found." });
+    return;
+  }
+  if (invite.status === "Revoked") {
+    res.status(410).json({ error: "This agent invitation was revoked by the Agency Principal." });
+    return;
+  }
+  if (invite.status === "Accepted") {
+    res.status(409).json({ error: "This invitation has already been used. Please sign in with your agent email and password." });
+    return;
+  }
+  const agentEmail = String(invite.agent_email).trim().toLowerCase();
+  const existingUser = db.prepare("SELECT id FROM users WHERE LOWER(email) = ?").get(agentEmail);
+  if (existingUser) {
+    res.status(409).json({ error: "An account with this email already exists. Please sign in directly." });
+    return;
+  }
+  const resolvedName = (name || String(invite.agent_name)).trim();
+  const initials = resolvedName.split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase() || "AG";
+  const agencyId = Number(invite.agency_id || 1);
+  const entityName = String(invite.trading_as || invite.agency_name || "PropPulse SA");
+  const branch = String(invite.branch || "Main Branch");
+  const result = db.prepare(`
+    INSERT INTO users (
+      role, name, email, password, phone, id_or_reg_number, fica_status, avatar_initials,
+      entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+    ) VALUES ('agent', ?, ?, ?, ?, ?, 'Verified', ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    resolvedName,
+    agentEmail,
+    password.trim(),
+    String(phone || "").trim(),
+    String(ffc_number || `FFC-2026-${Math.floor(1e4 + Math.random() * 89999)}`).trim(),
+    initials,
+    entityName,
+    branch,
+    Number(invite.agent_split_pct || 60),
+    Number(invite.monthly_target || 15e3),
+    String(ffc_expiry_date || "2027-12-31").trim(),
+    agencyId
+  );
+  const newUserId = Number(result.lastInsertRowid);
+  db.prepare(`
+    UPDATE agent_invitations
+    SET status = 'Accepted',
+        accepted_user_id = ?,
+        accepted_at = datetime('now')
+    WHERE id = ?
+  `).run(newUserId, Number(invite.id));
+  const newUser = db.prepare(`
+    SELECT id, role, name, email, phone, id_or_reg_number, fica_status, avatar_initials,
+           entity_name, branch, agent_split_pct, monthly_target, ffc_expiry_date, agency_id
+    FROM users WHERE id = ?
+  `).get(newUserId);
+  res.status(201).json({
+    ok: true,
+    user: newUser,
+    agency: {
+      id: agencyId,
+      trading_as: entityName
+    }
+  });
+});
+
+// server/routes/forms.ts
+import { Router as Router15 } from "express";
+var formsRouter = Router15();
 function extractGoogleDriveId(input) {
   const trimmed = input.trim();
   if (!trimmed) return "";
@@ -7737,8 +7940,8 @@ formsRouter.delete("/agency/:id", requireRole("agency"), (req, res) => {
 });
 
 // server/routes/landlordOnboarding.ts
-import { Router as Router15 } from "express";
-var landlordOnboardingRouter = Router15();
+import { Router as Router16 } from "express";
+var landlordOnboardingRouter = Router16();
 var REQUIRED_LANDLORD_FORMS = [
   {
     form_key: "letting_mandate",
@@ -8032,8 +8235,8 @@ landlordOnboardingRouter.post("/landlord/:landlordId/verify-all-submitted", requ
 });
 
 // server/routes/tenantOnboarding.ts
-import { Router as Router16 } from "express";
-var tenantOnboardingRouter = Router16();
+import { Router as Router17 } from "express";
+var tenantOnboardingRouter = Router17();
 var REQUIRED_TENANT_FORMS = [
   {
     form_key: "fica_id_passport",
@@ -8384,6 +8587,7 @@ function createApiApp() {
   });
   app2.use("/api/auth", authRouter);
   app2.use("/api/share-links", shareLinksRouter);
+  app2.use("/api/agent-invites", agentInvitesRouter);
   app2.use("/api/dashboard", attachUser, dashboardRouter);
   app2.use("/api/properties", attachUser, propertiesRouter);
   app2.use("/api/applications", attachUser, applicationsRouter);

@@ -4,6 +4,7 @@ import { useAuth } from './context/AuthContext.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { Layout } from './components/Layout.tsx';
 import { SharedPropertyGateView } from './views/public/SharedPropertyGateView.tsx';
+import { AgentInviteSignupView } from './views/public/AgentInviteSignupView.tsx';
 import { LandlordOnboardingGate } from './views/landlord/LandlordOnboardingGate.tsx';
 import { TenantOnboardingGate } from './views/tenant/TenantOnboardingGate.tsx';
 
@@ -43,11 +44,15 @@ import { TenantLeaseInspect } from './views/tenant/TenantLeaseInspect.tsx';
 import { TenantCommsDocs } from './views/tenant/TenantCommsDocs.tsx';
 
 export function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, switchPersona } = useAuth();
   const [activeView, setActiveView] = useState('dashboard');
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('invite');
+  });
+  const [agentInviteToken, setAgentInviteToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('agentInvite');
   });
   const [landlordGateState, setLandlordGateState] = useState<'idle' | 'checking' | 'locked' | 'unlocked'>('idle');
   const [tenantGateState, setTenantGateState] = useState<'idle' | 'checking' | 'locked' | 'unlocked'>('idle');
@@ -97,6 +102,27 @@ export function App() {
       cancelled = true;
     };
   }, [user]);
+
+  if (agentInviteToken) {
+    return (
+      <AgentInviteSignupView
+        token={agentInviteToken}
+        onSignedUp={async (newUserId) => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('agentInvite');
+          window.history.replaceState({}, '', url.pathname);
+          setAgentInviteToken(null);
+          await switchPersona(newUserId);
+        }}
+        onExitToLogin={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('agentInvite');
+          window.history.replaceState({}, '', url.pathname);
+          setAgentInviteToken(null);
+        }}
+      />
+    );
+  }
 
   if (inviteToken) {
     return (
