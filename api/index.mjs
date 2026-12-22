@@ -3097,6 +3097,58 @@ var ROLE_LABELS = {
   landlord: "Landlord",
   tenant: "Tenant"
 };
+authRouter.post("/agency-signin", (req, res) => {
+  const { identifier, password } = req.body;
+  if (!identifier || !password) {
+    res.status(400).json({ error: "Agency code or email and password are required" });
+    return;
+  }
+  if (password !== "demo123") {
+    res.status(401).json({ error: "Invalid agency password (demo password is demo123)" });
+    return;
+  }
+  const raw = identifier.trim().toLowerCase();
+  const db = getDb();
+  let matchedAgencyId = null;
+  if (raw === "proppulse" || raw === "proppulse-sa" || raw === "proppulse sa" || raw === "pieter@proppulse.co.za") {
+    matchedAgencyId = 1;
+  } else if (raw === "seeff" || raw === "seeff-hermanus" || raw === "seeff hermanus" || raw === "hermanus" || raw === "principal@seeffhermanus.co.za") {
+    matchedAgencyId = 2;
+  } else {
+    const bySettings = db.prepare(`
+      SELECT id FROM agency_settings
+      WHERE LOWER(principal_email) = ? OR LOWER(trading_as) = ? OR LOWER(agency_name) = ?
+      LIMIT 1
+    `).get(raw, raw, raw);
+    if (bySettings) {
+      matchedAgencyId = bySettings.id;
+    } else {
+      const byStaff = db.prepare(`
+        SELECT COALESCE(agency_id, 1) AS agency_id
+        FROM users
+        WHERE LOWER(email) = ? AND role IN ('agency', 'agent')
+        LIMIT 1
+      `).get(raw);
+      if (byStaff) matchedAgencyId = byStaff.agency_id;
+    }
+  }
+  if (!matchedAgencyId) {
+    res.status(401).json({ error: "Agency not found. Enter your agency code (e.g. seeff-hermanus or proppulse) or agency email." });
+    return;
+  }
+  const agency = db.prepare(`
+    SELECT s.id, s.agency_name, s.trading_as, s.headquarters, s.principal_email,
+      (SELECT COUNT(*) FROM users u WHERE u.role = 'agent' AND COALESCE(u.agency_id, 1) = s.id) AS agent_count,
+      (SELECT COUNT(*) FROM properties p WHERE COALESCE(p.agency_id, 1) = s.id) AS property_count
+    FROM agency_settings s
+    WHERE s.id = ?
+  `).get(matchedAgencyId);
+  if (!agency) {
+    res.status(404).json({ error: "Agency workspace not configured" });
+    return;
+  }
+  res.json({ agency });
+});
 authRouter.post("/login", (req, res) => {
   const { email, password, expectedRole, expectedAgencyId } = req.body;
   if (!email || !password) {
