@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db.ts';
+import { createSession } from '../middleware.ts';
 
 export const agentInvitesRouter = Router();
 
@@ -140,6 +141,7 @@ agentInvitesRouter.post('/:token/signup', (req, res) => {
   res.status(201).json({
     ok: true,
     user: newUser,
+    token: createSession(newUserId),
     agency: {
       id: agencyId,
       trading_as: entityName,

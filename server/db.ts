@@ -226,6 +226,16 @@ function migrateMultiAgency(db: DatabaseSync): void {
   }
 }
 
+function migrateAuthSessions(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+}
+
 export function initDb(): DatabaseSync {
   const db = getDb();
   createSchema(db);
@@ -234,6 +244,7 @@ export function initDb(): DatabaseSync {
   migrateViewingApplicationLinks(db);
   migrateFormsGoogleDrive(db);
   migrateMultiAgency(db);
+  migrateAuthSessions(db);
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (countRow.count === 0) {
     seedDatabase(db);
@@ -259,6 +270,7 @@ export function resetDemoDb(): DatabaseSync {
   const db = getDb();
   db.exec('PRAGMA foreign_keys = OFF;');
   const tables = [
+    'auth_sessions',
     'agent_invitations',
     'tenant_onboarding_forms',
     'landlord_onboarding_forms',

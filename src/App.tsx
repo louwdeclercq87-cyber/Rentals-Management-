@@ -44,7 +44,7 @@ import { TenantLeaseInspect } from './views/tenant/TenantLeaseInspect.tsx';
 import { TenantCommsDocs } from './views/tenant/TenantCommsDocs.tsx';
 
 export function App() {
-  const { user, loading, switchPersona } = useAuth();
+  const { user, loading, establishSession } = useAuth();
   const [activeView, setActiveView] = useState('dashboard');
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -107,12 +107,12 @@ export function App() {
     return (
       <AgentInviteSignupView
         token={agentInviteToken}
-        onSignedUp={async (newUserId) => {
+        onSignedUp={async (sessionToken) => {
           const url = new URL(window.location.href);
           url.searchParams.delete('agentInvite');
           window.history.replaceState({}, '', url.pathname);
           setAgentInviteToken(null);
-          await switchPersona(newUserId);
+          await establishSession(sessionToken);
         }}
         onExitToLogin={() => {
           const url = new URL(window.location.href);

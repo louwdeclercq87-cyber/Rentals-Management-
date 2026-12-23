@@ -500,6 +500,12 @@ function createSchema(db) {
       UNIQUE(tenant_id, form_key)
     );
 
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS agent_invitations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       token TEXT NOT NULL UNIQUE,
@@ -2956,6 +2962,15 @@ function migrateMultiAgency(db) {
     `);
   }
 }
+function migrateAuthSessions(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+}
 function initDb() {
   const db = getDb();
   createSchema(db);
@@ -2964,6 +2979,7 @@ function initDb() {
   migrateViewingApplicationLinks(db);
   migrateFormsGoogleDrive(db);
   migrateMultiAgency(db);
+  migrateAuthSessions(db);
   const countRow = db.prepare("SELECT COUNT(*) AS count FROM users").get();
   if (countRow.count === 0) {
     seedDatabase(db);
@@ -2988,6 +3004,7 @@ function resetDemoDb() {
   const db = getDb();
   db.exec("PRAGMA foreign_keys = OFF;");
   const tables = [
+    "auth_sessions",
     "agent_invitations",
     "tenant_onboarding_forms",
     "landlord_onboarding_forms",
@@ -3030,14 +3047,35 @@ function resetDemoDb() {
 }
 
 // server/middleware.ts
+import crypto from "node:crypto";
+function readSessionToken(req) {
+  const auth = String(req.header("authorization") || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  return String(req.header("x-session-token") || "").trim();
+}
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  getDb().prepare("INSERT INTO auth_sessions (token, user_id) VALUES (?, ?)").run(token, userId);
+  return token;
+}
+function destroySession(token) {
+  if (!token) return;
+  getDb().prepare("DELETE FROM auth_sessions WHERE token = ?").run(token);
+}
 function attachUser(req, res, next) {
-  const rawHeader = req.header("x-user-id");
-  const userId = rawHeader ? Number(rawHeader) : 1;
-  if (!Number.isInteger(userId) || userId <= 0) {
-    res.status(401).json({ error: "Invalid X-User-Id header" });
+  const token = readSessionToken(req);
+  if (!token) {
+    res.status(401).json({ error: "Sign in required" });
     return;
   }
   const db = getDb();
+  const session = db.prepare("SELECT user_id FROM auth_sessions WHERE token = ?").get(token);
+  if (!session) {
+    res.status(401).json({ error: "Session expired or invalid. Please sign in again." });
+    return;
+  }
   const user = db.prepare(`
     SELECT id, role, name, email, phone, id_or_reg_number, fica_status, avatar_initials,
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
@@ -3045,8 +3083,9 @@ function attachUser(req, res, next) {
            emergency_contact_name, emergency_contact_phone, branch, agent_split_pct,
            monthly_target, ffc_expiry_date, COALESCE(agency_id, 1) AS agency_id
     FROM users WHERE id = ?
-  `).get(userId);
+  `).get(session.user_id);
   if (!user) {
+    destroySession(token);
     res.status(401).json({ error: "User not found" });
     return;
   }
@@ -3205,7 +3244,14 @@ authRouter.post("/login", (req, res) => {
   }
   const { password: _removed, ...safeUser } = user;
   void _removed;
-  res.json({ user: safeUser });
+  const token = createSession(Number(user.id));
+  res.json({ user: safeUser, token });
+});
+authRouter.post("/logout", attachUser, (req, res) => {
+  const auth = String(req.header("authorization") || "").trim();
+  const token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : String(req.header("x-session-token") || "").trim();
+  destroySession(token);
+  res.json({ ok: true });
 });
 authRouter.get("/me", attachUser, (req, res) => {
   const user = req.currentUser;
@@ -3357,7 +3403,7 @@ authRouter.get("/me", attachUser, (req, res) => {
     }
   });
 });
-authRouter.post("/reset-demo", (_req, res) => {
+authRouter.post("/reset-demo", attachUser, requireRole("agency"), (_req, res) => {
   resetDemoDb();
   res.json({ ok: true, message: "Demo database reset to clean South African portfolio state." });
 });
@@ -5263,11 +5309,18 @@ inspectionsRouter.post("/:id/tenant-sign", requireRole("tenant"), (req, res) => 
 // server/routes/communications.ts
 import { Router as Router9 } from "express";
 var communicationsRouter = Router9();
+var USER_PUBLIC_COLUMNS = `
+  u.id, u.role, u.name, u.email, u.phone, u.id_or_reg_number, u.fica_status, u.avatar_initials,
+  u.entity_name, u.tax_reference, u.bank_name, u.bank_account_masked, u.commission_pct,
+  u.maintenance_auto_approve_limit, u.employer_or_business, u.monthly_net_income,
+  u.emergency_contact_name, u.emergency_contact_phone, u.branch, u.agent_split_pct,
+  u.monthly_target, u.ffc_expiry_date, u.agency_id, u.created_at
+`;
 communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
   const landlordsSql = user.role === "agent" ? `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id AND p.assigned_agent_id = ?) AS property_count,
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id AND p.assigned_agent_id = ?) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.landlord_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended') AS active_rent_roll
@@ -5276,7 +5329,7 @@ communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
         AND EXISTS (SELECT 1 FROM properties p WHERE p.landlord_id = u.id AND p.assigned_agent_id = ?)
       ORDER BY u.name ASC
     ` : `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id) AS property_count,
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l WHERE l.landlord_id = u.id AND l.status != 'Ended') AS active_rent_roll
@@ -5286,7 +5339,7 @@ communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
     `;
   const landlords = user.role === "agent" ? db.prepare(landlordsSql).all(user.id, user.id, user.id, user.id) : db.prepare(landlordsSql).all(user.agency_id || 1);
   const tenantsSql = user.role === "agent" ? `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT p.name || ' \u2014 ' || un.unit_number FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS current_unit,
         (SELECT l.monthly_rent FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS current_rent,
         (SELECT l.end_date FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS lease_end_date,
@@ -5301,7 +5354,7 @@ communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
         )
       ORDER BY u.name ASC
     ` : `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT p.name || ' \u2014 ' || un.unit_number FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS current_unit,
         (SELECT l.monthly_rent FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS current_rent,
         (SELECT l.end_date FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS lease_end_date,
@@ -6314,7 +6367,7 @@ leadsRouter.get("/calendar.ics", (_req, res) => {
 
 // server/routes/agency.ts
 import { Router as Router11 } from "express";
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 var agencyRouter = Router11();
 agencyRouter.get("/overview", requireRole("agency"), (req, res) => {
   const db = getDb();
@@ -6766,7 +6819,7 @@ agencyRouter.post("/invitations", requireRole("agency"), (req, res) => {
   }
   const agency = db.prepare("SELECT trading_as, headquarters FROM agency_settings WHERE id = ?").get(agencyId);
   const agencyName = agency?.trading_as || user.entity_name || "PropPulse SA";
-  const token = crypto.randomBytes(10).toString("hex");
+  const token = crypto2.randomBytes(10).toString("hex");
   const result = db.prepare(`
     INSERT INTO agent_invitations (
       token, agency_id, invited_by_user_id, invited_by_name, agent_name, agent_email,
@@ -6930,7 +6983,7 @@ workRouter.delete("/:id", requireRole("agent", "agency"), (req, res) => {
 });
 
 // server/routes/shareLinks.ts
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import { Router as Router13 } from "express";
 var shareLinksRouter = Router13();
 var DEFAULT_REQUIRED_DOCS = [
@@ -6996,7 +7049,7 @@ shareLinksRouter.post("/", attachUser, requireRole("agent"), (req, res) => {
     return;
   }
   const cleanedDocs = Array.isArray(required_docs) && required_docs.length > 0 ? required_docs.map((d) => String(d).trim()).filter(Boolean) : [...DEFAULT_REQUIRED_DOCS];
-  const token = `pp-${crypto2.randomBytes(4).toString("hex")}`;
+  const token = `pp-${crypto3.randomBytes(4).toString("hex")}`;
   const resolvedUnitId = unit_id ? Number(unit_id) : null;
   const result = db.prepare(`
     INSERT INTO property_share_links (
@@ -7495,6 +7548,7 @@ agentInvitesRouter.post("/:token/signup", (req, res) => {
   res.status(201).json({
     ok: true,
     user: newUser,
+    token: createSession(newUserId),
     agency: {
       id: agencyId,
       trading_as: entityName

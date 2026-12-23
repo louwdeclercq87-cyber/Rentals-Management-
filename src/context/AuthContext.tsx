@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { apiFetch, setActiveUserId } from '../api.ts';
+import { apiFetch, setActiveSessionToken } from '../api.ts';
 import type { User, UserRole, PersonaSummary, AgencySummary, PortalBadges } from '../types.ts';
 
 interface ToastItem {
@@ -15,7 +15,7 @@ interface AuthContextValue {
   badges: PortalBadges;
   loading: boolean;
   login: (email: string, password: string, expectedRole?: UserRole, expectedAgencyId?: number) => Promise<void>;
-  switchPersona: (userId: number) => Promise<void>;
+  establishSession: (token: string) => Promise<void>;
   logout: () => void;
   refreshBadges: () => Promise<void>;
   resetDemoData: () => Promise<void>;
@@ -29,6 +29,8 @@ const EMPTY_BADGES: PortalBadges = {
   unsignedInspections: 0,
   pendingApplications: 0,
 };
+
+const SESSION_KEY = 'proppulse_session';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -65,28 +67,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user]);
 
-  const switchPersona = useCallback(async (userId: number) => {
-    setActiveUserId(userId);
-    localStorage.setItem('proppulse_user_id', String(userId));
+  const establishSession = useCallback(async (token: string) => {
+    setActiveSessionToken(token);
+    localStorage.setItem(SESSION_KEY, token);
+    localStorage.removeItem('proppulse_user_id');
     const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
     setUser(res.user);
     setBadges(res.badges);
   }, []);
 
   const login = useCallback(async (email: string, password: string, expectedRole?: UserRole, expectedAgencyId?: number) => {
-    const res = await apiFetch<{ user: User }>('/api/auth/login', {
+    const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password, expectedRole, expectedAgencyId }),
     });
-    await switchPersona(res.user.id);
+    await establishSession(res.token);
     showToast(`Signed in as ${res.user.name}`, 'success');
-  }, [switchPersona, showToast]);
+  }, [establishSession, showToast]);
 
   const logout = useCallback(() => {
     if (user) {
       sessionStorage.removeItem(`proppulse_seen_badges_${user.id}`);
     }
-    setActiveUserId(null);
+    void apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    setActiveSessionToken(null);
+    localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem('proppulse_user_id');
     setUser(null);
     setBadges(EMPTY_BADGES);
@@ -95,28 +100,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = useCallback(async () => {
     await apiFetch('/api/auth/reset-demo', { method: 'POST' });
     await loadPersonas();
-    await switchPersona(1);
+    setActiveSessionToken(null);
+    localStorage.removeItem(SESSION_KEY);
+    setUser(null);
+    setBadges(EMPTY_BADGES);
     showToast('Demo database reset to clean South African portfolio.', 'info');
-  }, [loadPersonas, switchPersona, showToast]);
+  }, [loadPersonas, showToast]);
 
   useEffect(() => {
     (async () => {
       try {
         await loadPersonas();
-        const savedId = localStorage.getItem('proppulse_user_id');
-        if (savedId) {
-          setActiveUserId(Number(savedId));
-          const res = await apiFetch<{ user: User; badges: PortalBadges }>('/api/auth/me');
-          setUser(res.user);
-          setBadges(res.badges);
+        const savedToken = localStorage.getItem(SESSION_KEY);
+        localStorage.removeItem('proppulse_user_id');
+        if (savedToken) {
+          await establishSession(savedToken);
         }
       } catch {
+        setActiveSessionToken(null);
+        localStorage.removeItem(SESSION_KEY);
         localStorage.removeItem('proppulse_user_id');
       } finally {
         setLoading(false);
       }
     })();
-  }, [loadPersonas, switchPersona]);
+  }, [loadPersonas, establishSession]);
 
   return (
     <AuthContext.Provider
@@ -127,7 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         badges,
         loading,
         login,
-        switchPersona,
+        establishSession,
         logout,
         refreshBadges,
         resetDemoData,

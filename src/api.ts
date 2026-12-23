@@ -1,11 +1,11 @@
-let activeUserId: number | null = null;
+let activeSessionToken: string | null = null;
 
-export function setActiveUserId(userId: number | null): void {
-  activeUserId = userId;
+export function setActiveSessionToken(token: string | null): void {
+  activeSessionToken = token;
 }
 
-export function getActiveUserId(): number | null {
-  return activeUserId;
+export function getActiveSessionToken(): string | null {
+  return activeSessionToken;
 }
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -13,8 +13,8 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (activeUserId !== null) {
-    headers.set('X-User-Id', String(activeUserId));
+  if (activeSessionToken) {
+    headers.set('Authorization', `Bearer ${activeSessionToken}`);
   }
 
   const res = await fetch(path, {

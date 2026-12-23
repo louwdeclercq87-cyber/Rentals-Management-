@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { getDb } from './db.ts';
 
@@ -31,15 +32,39 @@ export interface AuthedRequest extends Request {
   currentUser?: AuthUser;
 }
 
+function readSessionToken(req: Request): string {
+  const auth = String(req.header('authorization') || '').trim();
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return String(req.header('x-session-token') || '').trim();
+}
+
+export function createSession(userId: number): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  getDb().prepare('INSERT INTO auth_sessions (token, user_id) VALUES (?, ?)').run(token, userId);
+  return token;
+}
+
+export function destroySession(token: string): void {
+  if (!token) return;
+  getDb().prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
+}
+
 export function attachUser(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const rawHeader = req.header('x-user-id');
-  const userId = rawHeader ? Number(rawHeader) : 1;
-  if (!Number.isInteger(userId) || userId <= 0) {
-    res.status(401).json({ error: 'Invalid X-User-Id header' });
+  const token = readSessionToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Sign in required' });
     return;
   }
 
   const db = getDb();
+  const session = db.prepare('SELECT user_id FROM auth_sessions WHERE token = ?').get(token) as { user_id: number } | undefined;
+  if (!session) {
+    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+    return;
+  }
+
   const user = db.prepare(`
     SELECT id, role, name, email, phone, id_or_reg_number, fica_status, avatar_initials,
            entity_name, tax_reference, bank_name, bank_account_masked, commission_pct,
@@ -47,9 +72,10 @@ export function attachUser(req: AuthedRequest, res: Response, next: NextFunction
            emergency_contact_name, emergency_contact_phone, branch, agent_split_pct,
            monthly_target, ffc_expiry_date, COALESCE(agency_id, 1) AS agency_id
     FROM users WHERE id = ?
-  `).get(userId) as AuthUser | undefined;
+  `).get(session.user_id) as AuthUser | undefined;
 
   if (!user) {
+    destroySession(token);
     res.status(401).json({ error: 'User not found' });
     return;
   }

@@ -5,6 +5,14 @@ import type { AuthedRequest } from '../middleware.ts';
 
 export const communicationsRouter = Router();
 
+const USER_PUBLIC_COLUMNS = `
+  u.id, u.role, u.name, u.email, u.phone, u.id_or_reg_number, u.fica_status, u.avatar_initials,
+  u.entity_name, u.tax_reference, u.bank_name, u.bank_account_masked, u.commission_pct,
+  u.maintenance_auto_approve_limit, u.employer_or_business, u.monthly_net_income,
+  u.emergency_contact_name, u.emergency_contact_phone, u.branch, u.agent_split_pct,
+  u.monthly_target, u.ffc_expiry_date, u.agency_id, u.created_at
+`;
+
 // People Directory (Scoped per agent's assigned properties; Agency sees all)
 communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, res) => {
   const user = req.currentUser!;
@@ -12,7 +20,7 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
 
   const landlordsSql = user.role === 'agent'
     ? `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id AND p.assigned_agent_id = ?) AS property_count,
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id AND p.assigned_agent_id = ?) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.landlord_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended') AS active_rent_roll
@@ -22,7 +30,7 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
       ORDER BY u.name ASC
     `
     : `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT COUNT(*) FROM properties p WHERE p.landlord_id = u.id) AS property_count,
         (SELECT COUNT(*) FROM units un JOIN properties p ON p.id = un.property_id WHERE p.landlord_id = u.id) AS unit_count,
         (SELECT COALESCE(SUM(l.monthly_rent), 0) FROM leases l WHERE l.landlord_id = u.id AND l.status != 'Ended') AS active_rent_roll
@@ -37,7 +45,7 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
 
   const tenantsSql = user.role === 'agent'
     ? `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT p.name || ' — ' || un.unit_number FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS current_unit,
         (SELECT l.monthly_rent FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS current_rent,
         (SELECT l.end_date FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND p.assigned_agent_id = ? AND l.status != 'Ended' LIMIT 1) AS lease_end_date,
@@ -53,7 +61,7 @@ communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, r
       ORDER BY u.name ASC
     `
     : `
-      SELECT u.*,
+      SELECT ${USER_PUBLIC_COLUMNS},
         (SELECT p.name || ' — ' || un.unit_number FROM leases l JOIN units un ON un.id = l.unit_id JOIN properties p ON p.id = un.property_id WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS current_unit,
         (SELECT l.monthly_rent FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS current_rent,
         (SELECT l.end_date FROM leases l WHERE l.tenant_id = u.id AND l.status != 'Ended' LIMIT 1) AS lease_end_date,

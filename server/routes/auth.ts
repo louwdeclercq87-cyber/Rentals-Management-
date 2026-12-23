@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getDb, resetDemoDb } from '../db.ts';
-import { attachUser } from '../middleware.ts';
+import { attachUser, createSession, destroySession, requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
 export const authRouter = Router();
@@ -176,7 +176,17 @@ authRouter.post('/login', (req, res) => {
 
   const { password: _removed, ...safeUser } = user;
   void _removed;
-  res.json({ user: safeUser });
+  const token = createSession(Number(user.id));
+  res.json({ user: safeUser, token });
+});
+
+authRouter.post('/logout', attachUser, (req: AuthedRequest, res) => {
+  const auth = String(req.header('authorization') || '').trim();
+  const token = auth.toLowerCase().startsWith('bearer ')
+    ? auth.slice(7).trim()
+    : String(req.header('x-session-token') || '').trim();
+  destroySession(token);
+  res.json({ ok: true });
 });
 
 authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
@@ -333,7 +343,7 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
   });
 });
 
-authRouter.post('/reset-demo', (_req, res) => {
+authRouter.post('/reset-demo', attachUser, requireRole('agency'), (_req, res) => {
   resetDemoDb();
   res.json({ ok: true, message: 'Demo database reset to clean South African portfolio state.' });
 });

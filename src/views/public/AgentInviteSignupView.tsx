@@ -30,7 +30,7 @@ export function AgentInviteSignupView({
   onExitToLogin,
 }: {
   token: string;
-  onSignedUp: (userId: number) => Promise<void>;
+  onSignedUp: (sessionToken: string) => Promise<void>;
   onExitToLogin: () => void;
 }) {
   const { showToast } = useAuth();
@@ -84,7 +84,7 @@ export function AgentInviteSignupView({
 
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ user: { id: number; name: string }; agency: { trading_as: string } }>(
+      const res = await apiFetch<{ user: { id: number; name: string }; token: string; agency: { trading_as: string } }>(
         `/api/agent-invites/${encodeURIComponent(token)}/signup`,
         {
           method: 'POST',
@@ -98,7 +98,7 @@ export function AgentInviteSignupView({
         }
       );
       showToast(`Welcome to ${res.agency.trading_as}, ${res.user.name}! Your agent account is live.`, 'success');
-      await onSignedUp(res.user.id);
+      await onSignedUp(res.token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to complete agent sign-up';
       setSubmitError(msg);
