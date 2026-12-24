@@ -134,6 +134,7 @@ export function createSchema(db: DatabaseSync): void {
       deposit_principal REAL NOT NULL,
       deposit_interest_rate REAL NOT NULL DEFAULT 6.25,
       deposit_interest_accrued REAL NOT NULL DEFAULT 0,
+      deposit_interest_last_accrued_period TEXT NOT NULL DEFAULT '',
       trust_account_ref TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'Active' CHECK(status IN ('Active', 'Expiring Soon', 'Renewal Offered', 'Notice Given', 'Ended')),
       renewal_proposed_rent REAL,

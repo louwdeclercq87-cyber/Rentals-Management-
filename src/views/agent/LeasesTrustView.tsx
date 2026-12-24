@@ -128,8 +128,12 @@ export function LeasesTrustView() {
   async function handleAccrueInterest() {
     setAccruingInterest(true);
     try {
-      const res = await apiFetch<{ leasesUpdated: number; totalInterestAdded: number }>('/api/leases/accrue-interest', { method: 'POST' });
-      showToast(`Accrued ${formatZAR(res.totalInterestAdded)} monthly Sec 5(3)(d) trust interest across ${res.leasesUpdated} active leases!`);
+      const res = await apiFetch<{ leasesUpdated: number; totalInterestAdded: number; alreadyPosted?: boolean }>('/api/leases/accrue-interest', { method: 'POST' });
+      if (res.alreadyPosted || res.leasesUpdated === 0) {
+        showToast('Trust interest for this month has already been posted.', 'info');
+      } else {
+        showToast(`Accrued ${formatZAR(res.totalInterestAdded)} monthly Sec 5(3)(d) trust interest across ${res.leasesUpdated} active leases!`);
+      }
       await loadData();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Interest accrual failed', 'error');
@@ -212,8 +216,9 @@ export function LeasesTrustView() {
     return true;
   });
 
-  const totalPrincipal = leases.reduce((sum, l) => sum + l.deposit_principal, 0);
-  const totalInterest = leases.reduce((sum, l) => sum + l.deposit_interest_accrued, 0);
+  const heldLeases = leases.filter((l) => l.status !== 'Ended');
+  const totalPrincipal = heldLeases.reduce((sum, l) => sum + l.deposit_principal, 0);
+  const totalInterest = heldLeases.reduce((sum, l) => sum + l.deposit_interest_accrued, 0);
 
   return (
     <div className="space-y-6">
@@ -247,7 +252,7 @@ export function LeasesTrustView() {
         onChange={setTab}
         tabs={[
           { id: 'leases', label: 'Active & Expiring Leases', count: leases.length },
-          { id: 'trust', label: 'Trust Deposit & Interest Register', count: leases.length },
+          { id: 'trust', label: 'Trust Deposit & Interest Register', count: heldLeases.length },
         ]}
       />
 
@@ -397,7 +402,7 @@ export function LeasesTrustView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {leases.map((l) => (
+                {heldLeases.map((l) => (
                   <tr key={l.id} className="hover:bg-slate-50">
                     <td className="py-3.5 px-5">
                       <p className="font-mono font-bold text-slate-900">{l.trust_account_ref}</p>

@@ -1,9 +1,80 @@
 import { Router } from 'express';
+import type { DatabaseSync } from 'node:sqlite';
 import { getDb, logAgencyActivity } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
 export const leasesRouter = Router();
+
+function currentInterestPeriod(): string {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function applyDepositArrearsToInvoices(
+  db: DatabaseSync,
+  leaseId: number,
+  landlordId: number,
+  tenantId: number,
+  amount: number,
+  reference: string,
+  recordedBy: string,
+): number {
+  let remainingToApply = Math.round(Math.max(0, amount) * 100) / 100;
+  if (remainingToApply <= 0) return 0;
+
+  const invoices = db.prepare(`
+    SELECT * FROM invoices
+    WHERE lease_id = ? AND (total_amount - amount_paid) > 0.01
+    ORDER BY due_date ASC, id ASC
+  `).all(leaseId) as Array<Record<string, unknown>>;
+
+  const payDate = new Date().toISOString().slice(0, 10);
+  let applied = 0;
+
+  for (const inv of invoices) {
+    if (remainingToApply <= 0.009) break;
+    const outstanding = Math.round((Number(inv.total_amount) - Number(inv.amount_paid)) * 100) / 100;
+    const payAmount = Math.min(outstanding, remainingToApply);
+    if (payAmount <= 0) continue;
+
+    const newPaid = Math.round((Number(inv.amount_paid) + payAmount) * 100) / 100;
+    const newStatus = newPaid >= Number(inv.total_amount) - 0.01 ? 'Paid' : 'Partially Paid';
+
+    db.prepare(`
+      INSERT INTO payments (invoice_id, tenant_id, amount, payment_date, method, reference, recorded_by)
+      VALUES (?, ?, ?, ?, 'Deposit Settlement', ?, ?)
+    `).run(Number(inv.id), tenantId, payAmount, payDate, reference, recordedBy);
+
+    db.prepare(`
+      UPDATE invoices
+      SET amount_paid = ?, status = ?, arrears_stage = CASE WHEN ? = 'Paid' THEN 'None' ELSE arrears_stage END
+      WHERE id = ?
+    `).run(newPaid, newStatus, newStatus, Number(inv.id));
+
+    const pendingStmt = db.prepare(`
+      SELECT * FROM landlord_statements
+      WHERE landlord_id = ? AND billing_period = ? AND status = 'Pending Payout'
+    `).get(landlordId, String(inv.billing_period)) as Record<string, unknown> | undefined;
+
+    if (pendingStmt) {
+      const landlord = db.prepare('SELECT commission_pct FROM users WHERE id = ?').get(landlordId) as { commission_pct: number };
+      const newGross = Math.round((Number(pendingStmt.gross_collected) + payAmount) * 100) / 100;
+      const newFee = Math.round(newGross * (landlord.commission_pct / 100) * 100) / 100;
+      const newVat = Math.round(newFee * 0.15 * 100) / 100;
+      const newNet = Math.round((newGross - newFee - newVat - Number(pendingStmt.maintenance_deductions) - Number(pendingStmt.municipal_levy_deductions)) * 100) / 100;
+      db.prepare(`
+        UPDATE landlord_statements
+        SET gross_collected = ?, management_fee_excl_vat = ?, vat_on_fee = ?, net_payout = ?
+        WHERE id = ?
+      `).run(newGross, newFee, newVat, newNet, Number(pendingStmt.id));
+    }
+
+    remainingToApply = Math.round((remainingToApply - payAmount) * 100) / 100;
+    applied = Math.round((applied + payAmount) * 100) / 100;
+  }
+
+  return applied;
+}
 
 leasesRouter.get('/', (req: AuthedRequest, res) => {
   const user = req.currentUser!;
@@ -213,17 +284,20 @@ leasesRouter.post('/accrue-interest', requireRole('agent'), (req: AuthedRequest,
   const user = req.currentUser!;
   const db = getDb();
 
+  const period = currentInterestPeriod();
   const activeLeases = (
     user.role === 'agent'
       ? db.prepare(`
-          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued,
+                 l.deposit_interest_last_accrued_period
           FROM leases l
           JOIN units un ON un.id = l.unit_id
           JOIN properties p ON p.id = un.property_id
           WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
         `).all(user.id)
       : db.prepare(`
-          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued,
+                 l.deposit_interest_last_accrued_period
           FROM leases l
           JOIN units un ON un.id = l.unit_id
           JOIN properties p ON p.id = un.property_id
@@ -232,27 +306,50 @@ leasesRouter.post('/accrue-interest', requireRole('agent'), (req: AuthedRequest,
   ) as Array<Record<string, unknown>>;
 
   let totalAdded = 0;
-  const upd = db.prepare('UPDATE leases SET deposit_interest_accrued = ROUND(deposit_interest_accrued + ?, 2) WHERE id = ?');
-  for (const l of activeLeases) {
-    const principal = Number(l.deposit_principal || 0);
-    const annualRate = Number(l.deposit_interest_rate || 6.25);
-    const monthlyInterest = Math.round((principal * (annualRate / 100) / 12) * 100) / 100;
-    if (monthlyInterest > 0) {
-      upd.run(monthlyInterest, Number(l.id));
-      totalAdded += monthlyInterest;
+  let leasesUpdated = 0;
+  const upd = db.prepare(`
+    UPDATE leases
+    SET deposit_interest_accrued = ROUND(deposit_interest_accrued + ?, 2),
+        deposit_interest_last_accrued_period = ?
+    WHERE id = ? AND deposit_interest_last_accrued_period != ?
+  `);
+  db.exec('BEGIN');
+  try {
+    for (const l of activeLeases) {
+      if (String(l.deposit_interest_last_accrued_period || '') === period) continue;
+      const principal = Number(l.deposit_principal || 0);
+      const annualRate = Number(l.deposit_interest_rate || 6.25);
+      const monthlyInterest = Math.round((principal * (annualRate / 100) / 12) * 100) / 100;
+      const result = upd.run(monthlyInterest, period, Number(l.id), period);
+      if (Number(result.changes) > 0) {
+        leasesUpdated += 1;
+        totalAdded += monthlyInterest;
+      }
     }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
   totalAdded = Math.round(totalAdded * 100) / 100;
 
-  logAgencyActivity(
-    user.agency_id || 1,
-    user,
-    'Trust Accounting',
-    `Posted Monthly Trust Interest (${activeLeases.length} Leases)`,
-    `Accrued R ${totalAdded.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} across active Section 54 trust deposits.`
-  );
+  if (leasesUpdated > 0) {
+    logAgencyActivity(
+      user.agency_id || 1,
+      user,
+      'Trust Accounting',
+      `Posted Monthly Trust Interest (${leasesUpdated} Leases)`,
+      `Accrued R ${totalAdded.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} across active Section 54 trust deposits for ${period}.`
+    );
+  }
 
-  res.json({ ok: true, leasesUpdated: activeLeases.length, totalInterestAdded: totalAdded });
+  res.json({
+    ok: true,
+    leasesUpdated,
+    totalInterestAdded: totalAdded,
+    billing_period: period,
+    alreadyPosted: leasesUpdated === 0,
+  });
 });
 
 // Preview Section 54 Deposit Settlement (auto-pulls unpaid arrears & outgoing inspection damages)
@@ -337,6 +434,10 @@ leasesRouter.post('/:id/settle-deposit', requireRole('agent'), (req: AuthedReque
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (String(lease.status) === 'Ended') {
+    res.status(409).json({ error: 'Deposit for this lease has already been settled' });
+    return;
+  }
 
   const principal = Number(lease.deposit_principal || 0);
   const interest = Number(lease.deposit_interest_accrued || 0);
@@ -348,9 +449,36 @@ leasesRouter.post('/:id/settle-deposit', requireRole('agent'), (req: AuthedReque
   const netRefund = Math.round((gross - totalDeductions) * 100) / 100;
   const ref = String(payout_reference || `DEP-SETTLE-${String(lease.lease_code).split('-').pop()}`).trim();
 
-  // Close lease & vacate unit
-  db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ?").run(leaseId);
-  db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  db.exec('BEGIN');
+  try {
+    const ended = db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ? AND status != 'Ended'").run(leaseId);
+    if (Number(ended.changes) === 0) {
+      db.exec('ROLLBACK');
+      res.status(409).json({ error: 'Deposit for this lease has already been settled' });
+      return;
+    }
+
+    applyDepositArrearsToInvoices(
+      db,
+      leaseId,
+      Number(lease.landlord_id),
+      Number(lease.tenant_id),
+      arrears,
+      ref,
+      user.name,
+    );
+
+    const otherActive = db.prepare(`
+      SELECT id FROM leases WHERE unit_id = ? AND id != ? AND status != 'Ended' LIMIT 1
+    `).get(Number(lease.unit_id), leaseId);
+    if (!otherActive) {
+      db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 
   // Save formal Deposit Settlement Statement to Documents vault
   const summaryText = [

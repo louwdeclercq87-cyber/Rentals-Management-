@@ -190,6 +190,13 @@ function migrateFormsGoogleDrive(db: DatabaseSync): void {
   }
 }
 
+function migrateLeaseTrust(db: DatabaseSync): void {
+  const cols = db.prepare('PRAGMA table_info(leases)').all() as Array<{ name: string }>;
+  if (cols.length > 0 && !cols.some((c) => c.name === 'deposit_interest_last_accrued_period')) {
+    db.exec("ALTER TABLE leases ADD COLUMN deposit_interest_last_accrued_period TEXT NOT NULL DEFAULT '';");
+  }
+}
+
 function migrateMultiAgency(db: DatabaseSync): void {
   const tablesToCheck = ['users', 'properties', 'leads', 'agency_forms', 'contractors'];
   for (const tbl of tablesToCheck) {
@@ -233,6 +240,7 @@ export function initDb(): DatabaseSync {
   migrateLeadsAndViewings(db);
   migrateViewingApplicationLinks(db);
   migrateFormsGoogleDrive(db);
+  migrateLeaseTrust(db);
   migrateMultiAgency(db);
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (countRow.count === 0) {
