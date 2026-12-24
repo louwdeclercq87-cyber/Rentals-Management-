@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Wallet, Landmark, Wrench, ClipboardCheck, Megaphone, Sparkles, Phone } from 'lucide-react';
+import { Wallet, Landmark, Wrench, ClipboardCheck, Megaphone, Sparkles, Phone, CalendarClock, CreditCard, MessageSquare } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
@@ -48,6 +48,17 @@ export function TenantDashboard({ onNavigate }: { onNavigate: (view: string) => 
 
   const { activeLease, balanceDue, nextDueDate, openTickets, pendingInspections, announcements, agent } = data;
   const totalTrust = activeLease ? activeLease.deposit_principal + activeLease.deposit_interest_accrued : 0;
+  const leaseTimeline = (() => {
+    if (!activeLease) return null;
+    const startTs = new Date(`${activeLease.start_date}T00:00:00Z`).getTime();
+    const endTs = new Date(`${activeLease.end_date}T00:00:00Z`).getTime();
+    const nowTs = new Date('2026-12-24T00:00:00Z').getTime();
+    const totalDays = Math.max(1, Math.round((endTs - startTs) / (1000 * 60 * 60 * 24)));
+    const daysLeft = Math.max(0, Math.ceil((endTs - nowTs) / (1000 * 60 * 60 * 24)));
+    const elapsedPct = Math.min(100, Math.max(0, Math.round(((nowTs - startTs) / (endTs - startTs)) * 100)));
+    const annualInterestEst = Math.round(activeLease.deposit_principal * (activeLease.deposit_interest_rate / 100));
+    return { totalDays, daysLeft, elapsedPct, annualInterestEst };
+  })();
 
   return (
     <div className="space-y-6">
@@ -162,6 +173,42 @@ export function TenantDashboard({ onNavigate }: { onNavigate: (view: string) => 
           onClick={() => onNavigate('maintenance')}
         />
       </div>
+
+      {/* Lease Progress & Quick Actions Strip */}
+      {activeLease && leaseTimeline && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-indigo-600" />
+                Lease Term Progress ({activeLease.lease_code})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {formatDateSA(activeLease.start_date)} → {formatDateSA(activeLease.end_date)} •{' '}
+                <strong className="text-slate-800">{leaseTimeline.daysLeft} days remaining</strong> • Est. deposit interest earning{' '}
+                <strong className="text-emerald-700">~{formatZAR(leaseTimeline.annualInterestEst)}/yr</strong> ({activeLease.deposit_interest_rate}% p.a.)
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => onNavigate('financials')}
+                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <CreditCard className="w-3.5 h-3.5" /> Pay / Upload EFT
+              </button>
+              <button
+                onClick={() => onNavigate('comms')}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <MessageSquare className="w-3.5 h-3.5" /> Message Agent
+              </button>
+            </div>
+          </div>
+          <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+            <div className="h-full bg-indigo-600 rounded-full transition-all" style={{ width: `${leaseTimeline.elapsedPct}%` }} />
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Active Tickets */}

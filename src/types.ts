@@ -294,6 +294,31 @@ export interface MaintenanceTicket {
   access_instructions: string;
   created_at: string;
   completed_at: string;
+  quotes?: MaintenanceQuote[];
+}
+
+export interface MaintenanceQuote {
+  id: number;
+  ticket_id: number;
+  contractor_id: number | null;
+  contractor_name: string;
+  amount: number;
+  lead_time_days: number;
+  scope_notes: string;
+  status: 'Pending' | 'Accepted' | 'Declined';
+  created_at: string;
+}
+
+export interface ActivityLogItem {
+  id: number;
+  agency_id: number;
+  actor_user_id: number | null;
+  actor_name: string;
+  actor_role: string;
+  category: string;
+  title: string;
+  detail: string;
+  created_at: string;
 }
 
 export interface InspectionItem {
@@ -328,6 +353,7 @@ export interface Inspection {
   tenant_overall_comment: string;
   estimated_deposit_deduction: number;
   items: InspectionItem[];
+  ingoing_baseline?: InspectionItem[];
 }
 
 export interface Message {

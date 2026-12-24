@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { ClipboardCheck, Plus, Printer, Send } from 'lucide-react';
+import { ClipboardCheck, Plus, Printer, Send, Wrench, History } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA } from '../../api.ts';
 import { StatusBadge, Modal, SlideOverDrawer } from '../../components/ui.tsx';
 import { PrintableModal } from '../../components/PrintableModal.tsx';
@@ -14,6 +14,8 @@ export function InspectionsView() {
   const [editItems, setEditItems] = useState<InspectionItem[]>([]);
   const [editSummary, setEditSummary] = useState('');
   const [editStatus, setEditStatus] = useState('');
+  const [newRoomName, setNewRoomName] = useState('');
+  const [convertingItemId, setConvertingItemId] = useState<number | null>(null);
 
   const [printInsp, setPrintInsp] = useState<Inspection | null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -79,6 +81,45 @@ export function InspectionsView() {
     await refreshBadges();
   }
 
+  async function handleAddRoom() {
+    if (!editing || !newRoomName.trim()) return;
+    const res = await apiFetch<{ item: InspectionItem }>(`/api/inspections/${editing.id}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ room_area: newRoomName.trim() }),
+    });
+    setEditItems((prev) => [...prev, res.item]);
+    setNewRoomName('');
+    showToast(`Added "${res.item.room_area}" to inspection checklist.`);
+    await loadData();
+  }
+
+  async function convertSnagToTicket(item: InspectionItem) {
+    if (!editing) return;
+    setConvertingItemId(item.id);
+    try {
+      const res = await apiFetch<{ ticket_code: string }>(`/api/inspections/${editing.id}/items/${item.id}/create-ticket`, {
+        method: 'POST',
+      });
+      showToast(`Created Maintenance Work Order ${res.ticket_code} for "${item.room_area}"!`);
+      await refreshBadges();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create ticket', 'error');
+    } finally {
+      setConvertingItemId(null);
+    }
+  }
+
+  function calcConditionScore(items: InspectionItem[]) {
+    if (!items.length) return 100;
+    const pts = items.reduce((s, it) => {
+      if (it.condition === 'Excellent') return s + 100;
+      if (it.condition === 'Good') return s + 85;
+      if (it.condition === 'Fair (Wear & Tear)') return s + 60;
+      return s + 25;
+    }, 0);
+    return Math.round(pts / items.length);
+  }
+
   const allUnits = properties.flatMap((p) => p.units.map((u) => ({ ...u, property_name: p.name })));
 
   return (
@@ -103,9 +144,12 @@ export function InspectionsView() {
           <div key={insp.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-bold">{insp.inspection_type}</span>
                   <StatusBadge value={insp.status} />
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Condition Score: {calcConditionScore(insp.items)}%
+                  </span>
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900 mt-1.5">
                   {insp.unit_number}, {insp.property_name}
@@ -172,26 +216,66 @@ export function InspectionsView() {
             </div>
 
             <div className="space-y-3">
-              <h4 className="text-sm font-extrabold text-slate-900">Room-by-Room Condition Checklist</h4>
-              {editItems.map((item, idx) => (
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  Room-by-Room Condition Checklist ({calcConditionScore(editItems)}% Health)
+                </h4>
+                <div className="flex items-center gap-2 text-[11px] font-bold">
+                  <span className="text-rose-700">
+                    Tenant Ded.: {formatZAR(editItems.filter((x) => x.responsibility === 'Tenant Deposit').reduce((s, x) => s + Number(x.estimated_repair_cost || 0), 0))}
+                  </span>
+                  <span className="text-slate-400">•</span>
+                  <span className="text-amber-700">
+                    Owner Repair: {formatZAR(editItems.filter((x) => x.responsibility === 'Landlord').reduce((s, x) => s + Number(x.estimated_repair_cost || 0), 0))}
+                  </span>
+                </div>
+              </div>
+              {editItems.map((item, idx) => {
+                const baseline = editing.ingoing_baseline?.find(
+                  (b) => b.room_area.toLowerCase() === item.room_area.toLowerCase()
+                );
+                const isSnag = item.condition === 'Damaged / Action Needed' || item.condition === 'Fair (Wear & Tear)';
+                return (
                 <div key={item.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-extrabold text-sm text-slate-900">{item.room_area}</span>
-                    <select
-                      value={item.condition}
-                      onChange={(e) => {
-                        const copy = [...editItems];
-                        copy[idx] = { ...copy[idx], condition: e.target.value as InspectionItem['condition'] };
-                        setEditItems(copy);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
-                    >
-                      <option>Excellent</option>
-                      <option>Good</option>
-                      <option>Fair (Wear & Tear)</option>
-                      <option>Damaged / Action Needed</option>
-                    </select>
+                    <div className="flex items-center gap-1.5">
+                      {isSnag && (
+                        <button
+                          type="button"
+                          disabled={convertingItemId === item.id}
+                          onClick={() => convertSnagToTicket(item)}
+                          className="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                          title="Create Maintenance Work Order from this snag"
+                        >
+                          <Wrench className="w-3 h-3" /> {convertingItemId === item.id ? 'Creating...' : '→ Log Repair Ticket'}
+                        </button>
+                      )}
+                      <select
+                        value={item.condition}
+                        onChange={(e) => {
+                          const copy = [...editItems];
+                          copy[idx] = { ...copy[idx], condition: e.target.value as InspectionItem['condition'] };
+                          setEditItems(copy);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                      >
+                        <option>Excellent</option>
+                        <option>Good</option>
+                        <option>Fair (Wear & Tear)</option>
+                        <option>Damaged / Action Needed</option>
+                      </select>
+                    </div>
                   </div>
+                  {baseline && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-indigo-50/80 border border-indigo-200/80 text-[11px] text-indigo-900 flex items-start gap-1.5">
+                      <History className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Ingoing Baseline:</strong> {baseline.condition}
+                        {baseline.agent_notes ? ` — "${baseline.agent_notes}"` : ''}
+                      </span>
+                    </div>
+                  )}
                   <input
                     value={item.agent_notes}
                     onChange={(e) => {
@@ -239,7 +323,25 @@ export function InspectionsView() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
+
+              {/* Add Custom Room / Area */}
+              <div className="flex gap-2 pt-1">
+                <input
+                  value={newRoomName}
+                  onChange={(e) => setNewRoomName(e.target.value)}
+                  placeholder="Add custom area (e.g. Solar Inverter Room, Pool & Pump, Staff Quarters)..."
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddRoom}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Area
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-200">

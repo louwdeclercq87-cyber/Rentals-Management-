@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getDb } from '../db.ts';
+import { getDb, logAgencyActivity } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
@@ -11,7 +11,10 @@ inspectionsRouter.get('/', (req: AuthedRequest, res) => {
 
   let where = '';
   const params: Array<number> = [];
-  if (user.role === 'agent') {
+  if (user.role === 'agency') {
+    where = 'WHERE p.agency_id = ?';
+    params.push(user.agency_id || 1);
+  } else if (user.role === 'agent') {
     where = 'WHERE p.assigned_agent_id = ?';
     params.push(user.id);
   } else if (user.role === 'landlord') {
@@ -38,11 +41,28 @@ inspectionsRouter.get('/', (req: AuthedRequest, res) => {
 
   const inspections = (params.length ? db.prepare(sql).all(...params) : db.prepare(sql).all()) as Array<Record<string, unknown>>;
   const itemStmt = db.prepare('SELECT * FROM inspection_items WHERE inspection_id = ? ORDER BY id ASC');
+  const ingoingLookupStmt = db.prepare(`
+    SELECT id FROM inspections
+    WHERE unit_id = ? AND inspection_type = 'Ingoing' AND id != ?
+    ORDER BY scheduled_date DESC, id DESC
+    LIMIT 1
+  `);
 
-  const enriched = inspections.map((insp) => ({
-    ...insp,
-    items: itemStmt.all(Number(insp.id)),
-  }));
+  const enriched = inspections.map((insp) => {
+    const items = itemStmt.all(Number(insp.id));
+    let ingoing_baseline: Array<Record<string, unknown>> = [];
+    if (insp.inspection_type !== 'Ingoing') {
+      const ingoingRow = ingoingLookupStmt.get(Number(insp.unit_id), Number(insp.id)) as { id: number } | undefined;
+      if (ingoingRow) {
+        ingoing_baseline = itemStmt.all(ingoingRow.id) as Array<Record<string, unknown>>;
+      }
+    }
+    return {
+      ...insp,
+      items,
+      ingoing_baseline,
+    };
+  });
 
   res.json({ inspections: enriched });
 });
@@ -177,4 +197,82 @@ inspectionsRouter.post('/:id/tenant-sign', requireRole('tenant'), (req: AuthedRe
   `).run(tenant_overall_comment || 'Acknowledged and co-signed via Tenant Portal.', inspId);
 
   res.json({ ok: true });
+});
+
+// Add a custom room/area to an inspection checklist (e.g. Solar Inverter Room, Pool & Pump, Staff Quarters)
+inspectionsRouter.post('/:id/items', requireRole('agent'), (req: AuthedRequest, res) => {
+  const inspId = Number(req.params.id);
+  const { room_area, condition, agent_notes } = req.body as {
+    room_area?: string;
+    condition?: string;
+    agent_notes?: string;
+  };
+  if (!room_area?.trim()) {
+    res.status(400).json({ error: 'Room / area name is required' });
+    return;
+  }
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO inspection_items (inspection_id, room_area, condition, agent_notes)
+    VALUES (?, ?, ?, ?)
+  `).run(inspId, room_area.trim(), condition || 'Good', (agent_notes || '').trim());
+
+  const item = db.prepare('SELECT * FROM inspection_items WHERE id = ?').get(Number(result.lastInsertRowid));
+  res.status(201).json({ item });
+});
+
+// One-Click Convert Inspection Snag directly into a Maintenance Work Order
+inspectionsRouter.post('/:id/items/:itemId/create-ticket', requireRole('agent'), (req: AuthedRequest, res) => {
+  const inspId = Number(req.params.id);
+  const itemId = Number(req.params.itemId);
+  const user = req.currentUser!;
+  const db = getDb();
+
+  const insp = db.prepare(`
+    SELECT i.*, un.unit_number, p.name AS property_name, l.tenant_id
+    FROM inspections i
+    JOIN units un ON un.id = i.unit_id
+    JOIN properties p ON p.id = un.property_id
+    LEFT JOIN leases l ON l.id = i.lease_id
+    WHERE i.id = ?
+  `).get(inspId) as Record<string, unknown> | undefined;
+
+  const item = db.prepare('SELECT * FROM inspection_items WHERE id = ? AND inspection_id = ?').get(itemId, inspId) as Record<string, unknown> | undefined;
+
+  if (!insp || !item) {
+    res.status(404).json({ error: 'Inspection or room item not found' });
+    return;
+  }
+
+  const code = `MNT-2026-${Math.floor(200 + Math.random() * 799)}`;
+  const estCost = Number(item.estimated_repair_cost || 0);
+  const resp = item.responsibility === 'Tenant Deposit' ? 'Tenant' : 'Landlord';
+  const title = `${String(insp.inspection_type)} Snag: ${String(item.room_area)}`;
+  const desc = `Auto-created from ${String(insp.inspection_type)} inspection (${String(insp.scheduled_date)}) at ${String(insp.unit_number)}, ${String(insp.property_name)}. Condition: ${String(item.condition)}. Notes: ${String(item.agent_notes || 'Action required.')}`;
+
+  const result = db.prepare(`
+    INSERT INTO maintenance_tickets (
+      ticket_code, unit_id, tenant_id, title, description, category, priority,
+      status, quoted_amount, cost_responsibility, access_instructions
+    ) VALUES (?, ?, ?, ?, ?, 'General Maintenance', ?, 'Reported', ?, ?, 'Coordinate access via Managing Agent.')
+  `).run(
+    code,
+    Number(insp.unit_id),
+    insp.tenant_id ? Number(insp.tenant_id) : null,
+    title,
+    desc,
+    item.condition === 'Damaged / Action Needed' ? 'High' : 'Medium',
+    estCost > 0 ? estCost : null,
+    resp
+  );
+
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    'Inspections',
+    `Converted Inspection Snag → ${code}`,
+    `${String(item.room_area)} (${String(insp.unit_number)}, ${String(insp.property_name)}) logged for repair.`
+  );
+
+  res.status(201).json({ id: Number(result.lastInsertRowid), ticket_code: code });
 });

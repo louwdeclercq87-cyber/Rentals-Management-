@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import { getDb } from '../db.ts';
+import { getDb, logAgencyActivity } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
@@ -536,6 +536,13 @@ agencyRouter.post('/invitations', requireRole('agency'), (req: AuthedRequest, re
   );
 
   const invitation = db.prepare('SELECT * FROM agent_invitations WHERE id = ?').get(Number(result.lastInsertRowid));
+  logAgencyActivity(
+    agencyId,
+    user,
+    'Team & Invites',
+    `Invited New Agent: ${agent_name.trim()}`,
+    `Sent sign-up invitation to ${cleanEmail} (${String(branch || user.branch || 'Main Branch')} Branch, ${Number(agent_split_pct || 60)}% split).`
+  );
   res.status(201).json({
     invitation,
     agencyName,
@@ -555,4 +562,19 @@ agencyRouter.delete('/invitations/:id', requireRole('agency'), (req: AuthedReque
   `).run(id, agencyId);
 
   res.json({ ok: true });
+});
+
+// Agency Activity & Audit Feed (strictly scoped to user.agency_id)
+agencyRouter.get('/activity', requireRole('agency'), (req: AuthedRequest, res) => {
+  const agencyId = req.currentUser!.agency_id || 1;
+  const db = getDb();
+
+  const logs = db.prepare(`
+    SELECT * FROM activity_logs
+    WHERE agency_id = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT 30
+  `).all(agencyId);
+
+  res.json({ logs });
 });

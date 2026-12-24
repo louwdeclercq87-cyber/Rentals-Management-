@@ -191,7 +191,7 @@ function migrateFormsGoogleDrive(db: DatabaseSync): void {
 }
 
 function migrateMultiAgency(db: DatabaseSync): void {
-  const tablesToCheck = ['users', 'properties', 'leads', 'agency_forms'];
+  const tablesToCheck = ['users', 'properties', 'leads', 'agency_forms', 'contractors'];
   for (const tbl of tablesToCheck) {
     const cols = db.prepare(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>;
     if (cols.length > 0 && !cols.some((c) => c.name === 'agency_id')) {
@@ -259,6 +259,8 @@ export function resetDemoDb(): DatabaseSync {
   const db = getDb();
   db.exec('PRAGMA foreign_keys = OFF;');
   const tables = [
+    'activity_logs',
+    'maintenance_quotes',
     'agent_invitations',
     'tenant_onboarding_forms',
     'landlord_onboarding_forms',
@@ -298,4 +300,22 @@ export function resetDemoDb(): DatabaseSync {
   seedDatabase(db);
   migrateViewingApplicationLinks(db);
   return db;
+}
+
+export function logAgencyActivity(
+  agencyId: number,
+  actor: { id?: number | null; name: string; role: string },
+  category: string,
+  title: string,
+  detail = ''
+): void {
+  try {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO activity_logs (agency_id, actor_user_id, actor_name, actor_role, category, title, detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(agencyId || 1, actor.id ?? null, actor.name, actor.role, category, title, detail);
+  } catch {
+    // Non-fatal audit logging
+  }
 }

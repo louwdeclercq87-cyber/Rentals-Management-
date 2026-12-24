@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getDb } from '../db.ts';
+import { getDb, logAgencyActivity } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
@@ -11,7 +11,10 @@ leasesRouter.get('/', (req: AuthedRequest, res) => {
 
   let where = '';
   const params: Array<number> = [];
-  if (user.role === 'agent') {
+  if (user.role === 'agency') {
+    where = 'WHERE p.agency_id = ?';
+    params.push(user.agency_id || 1);
+  } else if (user.role === 'agent') {
     where = 'WHERE p.assigned_agent_id = ?';
     params.push(user.id);
   } else if (user.role === 'landlord') {
@@ -194,5 +197,202 @@ leasesRouter.post('/:id/terminate-notice', requireRole('agent'), (req: AuthedReq
   const stmt = db.prepare("INSERT INTO inspection_items (inspection_id, room_area, condition, agent_notes) VALUES (?, ?, 'Good', 'Pending outgoing walkthrough.')");
   for (const r of rooms) stmt.run(inspId, r);
 
+  logAgencyActivity(
+    req.currentUser!.agency_id || 1,
+    req.currentUser!,
+    'Leases',
+    `Notice to Vacate Logged (${String(lease.lease_code)})`,
+    `Auto-scheduled Outgoing Inspection for ${String(lease.end_date)}.`
+  );
+
   res.json({ ok: true, outgoingInspectionId: inspId });
+});
+
+// Monthly Trust Deposit Interest Accrual (Rental Housing Act Section 5(3)(d))
+leasesRouter.post('/accrue-interest', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const db = getDb();
+
+  const activeLeases = (
+    user.role === 'agent'
+      ? db.prepare(`
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties p ON p.id = un.property_id
+          WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
+        `).all(user.id)
+      : db.prepare(`
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties p ON p.id = un.property_id
+          WHERE p.agency_id = ? AND l.status != 'Ended'
+        `).all(user.agency_id || 1)
+  ) as Array<Record<string, unknown>>;
+
+  let totalAdded = 0;
+  const upd = db.prepare('UPDATE leases SET deposit_interest_accrued = ROUND(deposit_interest_accrued + ?, 2) WHERE id = ?');
+  for (const l of activeLeases) {
+    const principal = Number(l.deposit_principal || 0);
+    const annualRate = Number(l.deposit_interest_rate || 6.25);
+    const monthlyInterest = Math.round((principal * (annualRate / 100) / 12) * 100) / 100;
+    if (monthlyInterest > 0) {
+      upd.run(monthlyInterest, Number(l.id));
+      totalAdded += monthlyInterest;
+    }
+  }
+  totalAdded = Math.round(totalAdded * 100) / 100;
+
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    'Trust Accounting',
+    `Posted Monthly Trust Interest (${activeLeases.length} Leases)`,
+    `Accrued R ${totalAdded.toLocaleString('en-ZA', { minimumFractionDigits: 2 })} across active Section 54 trust deposits.`
+  );
+
+  res.json({ ok: true, leasesUpdated: activeLeases.length, totalInterestAdded: totalAdded });
+});
+
+// Preview Section 54 Deposit Settlement (auto-pulls unpaid arrears & outgoing inspection damages)
+leasesRouter.get('/:id/settlement-preview', requireRole('agent'), (req: AuthedRequest, res) => {
+  const leaseId = Number(req.params.id);
+  const db = getDb();
+
+  const lease = db.prepare(`
+    SELECT l.*, un.unit_number, p.id AS property_id, p.name AS property_name,
+           t.name AS tenant_name, t.email AS tenant_email, ld.name AS landlord_name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users t ON t.id = l.tenant_id
+    JOIN users ld ON ld.id = l.landlord_id
+    WHERE l.id = ?
+  `).get(leaseId) as Record<string, unknown> | undefined;
+
+  if (!lease) {
+    res.status(404).json({ error: 'Lease not found' });
+    return;
+  }
+
+  const arrearsRow = db.prepare(`
+    SELECT COALESCE(SUM(total_amount - amount_paid), 0) AS unpaid
+    FROM invoices
+    WHERE lease_id = ? AND (total_amount - amount_paid) > 0.01
+  `).get(leaseId) as { unpaid: number };
+
+  const outgoingInsp = db.prepare(`
+    SELECT id, scheduled_date, status, estimated_deposit_deduction
+    FROM inspections
+    WHERE lease_id = ? AND inspection_type = 'Outgoing'
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(leaseId) as { id: number; scheduled_date: string; status: string; estimated_deposit_deduction: number } | undefined;
+
+  const principal = Number(lease.deposit_principal || 0);
+  const interest = Number(lease.deposit_interest_accrued || 0);
+  const grossDeposit = Math.round((principal + interest) * 100) / 100;
+  const arrearsDeduction = Math.round(Number(arrearsRow.unpaid || 0) * 100) / 100;
+  const inspectionDamages = Math.round(Number(outgoingInsp?.estimated_deposit_deduction || 0) * 100) / 100;
+  const netRefund = Math.round((grossDeposit - arrearsDeduction - inspectionDamages) * 100) / 100;
+
+  res.json({
+    lease,
+    breakdown: {
+      principal,
+      interest,
+      grossDeposit,
+      arrearsDeduction,
+      inspectionDamages,
+      outgoingInspectionStatus: outgoingInsp?.status || 'None Scheduled',
+      netRefund,
+    },
+  });
+});
+
+// Finalize Section 54 Deposit Settlement, End Lease & Mark Unit Vacant
+leasesRouter.post('/:id/settle-deposit', requireRole('agent'), (req: AuthedRequest, res) => {
+  const leaseId = Number(req.params.id);
+  const user = req.currentUser!;
+  const {
+    arrears_deduction,
+    damages_deduction,
+    other_deduction,
+    other_description,
+    payout_reference,
+  } = req.body as Record<string, unknown>;
+
+  const db = getDb();
+  const lease = db.prepare(`
+    SELECT l.*, un.unit_number, p.id AS property_id, p.name AS property_name, t.name AS tenant_name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users t ON t.id = l.tenant_id
+    WHERE l.id = ?
+  `).get(leaseId) as Record<string, unknown> | undefined;
+
+  if (!lease) {
+    res.status(404).json({ error: 'Lease not found' });
+    return;
+  }
+
+  const principal = Number(lease.deposit_principal || 0);
+  const interest = Number(lease.deposit_interest_accrued || 0);
+  const gross = Math.round((principal + interest) * 100) / 100;
+  const arrears = Math.max(0, Number(arrears_deduction || 0));
+  const damages = Math.max(0, Number(damages_deduction || 0));
+  const other = Math.max(0, Number(other_deduction || 0));
+  const totalDeductions = Math.round((arrears + damages + other) * 100) / 100;
+  const netRefund = Math.round((gross - totalDeductions) * 100) / 100;
+  const ref = String(payout_reference || `DEP-SETTLE-${String(lease.lease_code).split('-').pop()}`).trim();
+
+  // Close lease & vacate unit
+  db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ?").run(leaseId);
+  db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+
+  // Save formal Deposit Settlement Statement to Documents vault
+  const summaryText = [
+    `SECTION 54 TRUST DEPOSIT SETTLEMENT STATEMENT`,
+    `Lease: ${String(lease.lease_code)} | Unit: ${String(lease.unit_number)}, ${String(lease.property_name)}`,
+    `Tenant: ${String(lease.tenant_name)} | Reference: ${ref}`,
+    `Deposit Principal: R ${principal.toFixed(2)} + Interest Accrued: R ${interest.toFixed(2)} = Gross: R ${gross.toFixed(2)}`,
+    `Less Arrears: R ${arrears.toFixed(2)} | Less Inspection Damages: R ${damages.toFixed(2)} | Less Other (${String(other_description || 'N/A')}): R ${other.toFixed(2)}`,
+    `Net Deposit Refund to Tenant: R ${Math.max(0, netRefund).toFixed(2)}${netRefund < 0 ? ` (Shortfall Owed by Tenant: R ${Math.abs(netRefund).toFixed(2)})` : ''}`,
+  ].join('\n');
+
+  db.prepare(`
+    INSERT INTO documents (title, category, property_id, lease_id, owner_user_id, visibility, file_name, file_size, summary_content)
+    VALUES (?, 'Trust & Deposit Settlement', ?, ?, ?, 'both', ?, '145 KB', ?)
+  `).run(
+    `Deposit Settlement — ${String(lease.lease_code)} (${String(lease.tenant_name)})`,
+    Number(lease.property_id),
+    leaseId,
+    Number(lease.tenant_id),
+    `Deposit_Settlement_${String(lease.lease_code)}.pdf`,
+    summaryText
+  );
+
+  // Notify tenant
+  db.prepare(`
+    INSERT INTO messages (thread_subject, participant_user_id, sender_user_id, property_id, body, is_read_by_agent, is_read_by_participant)
+    VALUES (?, ?, ?, ?, ?, 1, 0)
+  `).run(
+    `Deposit Settlement Finalized — ${String(lease.lease_code)}`,
+    Number(lease.tenant_id),
+    user.id,
+    Number(lease.property_id),
+    `Your Section 54 trust deposit settlement for ${String(lease.unit_number)}, ${String(lease.property_name)} has been finalized (Ref: ${ref}). Gross Trust Held: R ${gross.toFixed(2)} | Total Deductions: R ${totalDeductions.toFixed(2)} | Net Refund: R ${Math.max(0, netRefund).toFixed(2)}.`
+  );
+
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    'Trust Accounting',
+    `Settled Deposit & Vacated ${String(lease.unit_number)} (${String(lease.lease_code)})`,
+    `Gross R ${gross.toFixed(2)} − Deductions R ${totalDeductions.toFixed(2)} = Net Refund R ${Math.max(0, netRefund).toFixed(2)} (Ref: ${ref}).`
+  );
+
+  res.json({ ok: true, gross, totalDeductions, netRefund, reference: ref });
 });

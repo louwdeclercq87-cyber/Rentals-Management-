@@ -201,6 +201,7 @@ function createSchema(db) {
 
     CREATE TABLE IF NOT EXISTS contractors (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agency_id INTEGER NOT NULL DEFAULT 1,
       company_name TEXT NOT NULL,
       contact_person TEXT NOT NULL,
       trade TEXT NOT NULL,
@@ -515,6 +516,30 @@ function createSchema(db) {
       accepted_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       accepted_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_quotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES maintenance_tickets(id) ON DELETE CASCADE,
+      contractor_id INTEGER REFERENCES contractors(id) ON DELETE SET NULL,
+      contractor_name TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0,
+      lead_time_days INTEGER NOT NULL DEFAULT 2,
+      scope_notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Accepted', 'Declined')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agency_id INTEGER NOT NULL DEFAULT 1,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT 'System',
+      actor_role TEXT NOT NULL DEFAULT 'agent',
+      category TEXT NOT NULL DEFAULT 'Operations',
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 }
@@ -2924,7 +2949,7 @@ function migrateFormsGoogleDrive(db) {
   }
 }
 function migrateMultiAgency(db) {
-  const tablesToCheck = ["users", "properties", "leads", "agency_forms"];
+  const tablesToCheck = ["users", "properties", "leads", "agency_forms", "contractors"];
   for (const tbl of tablesToCheck) {
     const cols = db.prepare(`PRAGMA table_info(${tbl})`).all();
     if (cols.length > 0 && !cols.some((c) => c.name === "agency_id")) {
@@ -2988,6 +3013,8 @@ function resetDemoDb() {
   const db = getDb();
   db.exec("PRAGMA foreign_keys = OFF;");
   const tables = [
+    "activity_logs",
+    "maintenance_quotes",
     "agent_invitations",
     "tenant_onboarding_forms",
     "landlord_onboarding_forms",
@@ -3027,6 +3054,16 @@ function resetDemoDb() {
   seedDatabase(db);
   migrateViewingApplicationLinks(db);
   return db;
+}
+function logAgencyActivity(agencyId, actor, category, title, detail = "") {
+  try {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO activity_logs (agency_id, actor_user_id, actor_name, actor_role, category, title, detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(agencyId || 1, actor.id ?? null, actor.name, actor.role, category, title, detail);
+  } catch {
+  }
 }
 
 // server/middleware.ts
@@ -4123,7 +4160,7 @@ var applicationsRouter = Router4();
 applicationsRouter.get("/", requireRole("agent", "landlord"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
-  const whereClause = user.role === "landlord" ? "WHERE p.landlord_id = ?" : user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "";
+  const whereClause = user.role === "landlord" ? "WHERE p.landlord_id = ?" : user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "WHERE p.agency_id = ?";
   const sql = `
     SELECT a.*,
            un.unit_number, un.unit_type, un.market_rent, un.deposit_required,
@@ -4142,7 +4179,7 @@ applicationsRouter.get("/", requireRole("agent", "landlord"), (req, res) => {
     ${whereClause}
     ORDER BY a.created_at DESC
   `;
-  const rows = user.role === "landlord" || user.role === "agent" ? db.prepare(sql).all(user.id) : db.prepare(sql).all();
+  const rows = user.role === "landlord" || user.role === "agent" ? db.prepare(sql).all(user.id) : db.prepare(sql).all(user.agency_id || 1);
   res.json({ applications: rows });
 });
 applicationsRouter.post("/", requireRole("agent"), (req, res) => {
@@ -4453,7 +4490,10 @@ leasesRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -4617,7 +4657,171 @@ leasesRouter.post("/:id/terminate-notice", requireRole("agent"), (req, res) => {
   ];
   const stmt = db.prepare("INSERT INTO inspection_items (inspection_id, room_area, condition, agent_notes) VALUES (?, ?, 'Good', 'Pending outgoing walkthrough.')");
   for (const r of rooms) stmt.run(inspId, r);
+  logAgencyActivity(
+    req.currentUser.agency_id || 1,
+    req.currentUser,
+    "Leases",
+    `Notice to Vacate Logged (${String(lease.lease_code)})`,
+    `Auto-scheduled Outgoing Inspection for ${String(lease.end_date)}.`
+  );
   res.json({ ok: true, outgoingInspectionId: inspId });
+});
+leasesRouter.post("/accrue-interest", requireRole("agent"), (req, res) => {
+  const user = req.currentUser;
+  const db = getDb();
+  const activeLeases = user.role === "agent" ? db.prepare(`
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties p ON p.id = un.property_id
+          WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
+        `).all(user.id) : db.prepare(`
+          SELECT l.id, l.lease_code, l.deposit_principal, l.deposit_interest_rate, l.deposit_interest_accrued
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties p ON p.id = un.property_id
+          WHERE p.agency_id = ? AND l.status != 'Ended'
+        `).all(user.agency_id || 1);
+  let totalAdded = 0;
+  const upd = db.prepare("UPDATE leases SET deposit_interest_accrued = ROUND(deposit_interest_accrued + ?, 2) WHERE id = ?");
+  for (const l of activeLeases) {
+    const principal = Number(l.deposit_principal || 0);
+    const annualRate = Number(l.deposit_interest_rate || 6.25);
+    const monthlyInterest = Math.round(principal * (annualRate / 100) / 12 * 100) / 100;
+    if (monthlyInterest > 0) {
+      upd.run(monthlyInterest, Number(l.id));
+      totalAdded += monthlyInterest;
+    }
+  }
+  totalAdded = Math.round(totalAdded * 100) / 100;
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    "Trust Accounting",
+    `Posted Monthly Trust Interest (${activeLeases.length} Leases)`,
+    `Accrued R ${totalAdded.toLocaleString("en-ZA", { minimumFractionDigits: 2 })} across active Section 54 trust deposits.`
+  );
+  res.json({ ok: true, leasesUpdated: activeLeases.length, totalInterestAdded: totalAdded });
+});
+leasesRouter.get("/:id/settlement-preview", requireRole("agent"), (req, res) => {
+  const leaseId = Number(req.params.id);
+  const db = getDb();
+  const lease = db.prepare(`
+    SELECT l.*, un.unit_number, p.id AS property_id, p.name AS property_name,
+           t.name AS tenant_name, t.email AS tenant_email, ld.name AS landlord_name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users t ON t.id = l.tenant_id
+    JOIN users ld ON ld.id = l.landlord_id
+    WHERE l.id = ?
+  `).get(leaseId);
+  if (!lease) {
+    res.status(404).json({ error: "Lease not found" });
+    return;
+  }
+  const arrearsRow = db.prepare(`
+    SELECT COALESCE(SUM(total_amount - amount_paid), 0) AS unpaid
+    FROM invoices
+    WHERE lease_id = ? AND (total_amount - amount_paid) > 0.01
+  `).get(leaseId);
+  const outgoingInsp = db.prepare(`
+    SELECT id, scheduled_date, status, estimated_deposit_deduction
+    FROM inspections
+    WHERE lease_id = ? AND inspection_type = 'Outgoing'
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(leaseId);
+  const principal = Number(lease.deposit_principal || 0);
+  const interest = Number(lease.deposit_interest_accrued || 0);
+  const grossDeposit = Math.round((principal + interest) * 100) / 100;
+  const arrearsDeduction = Math.round(Number(arrearsRow.unpaid || 0) * 100) / 100;
+  const inspectionDamages = Math.round(Number(outgoingInsp?.estimated_deposit_deduction || 0) * 100) / 100;
+  const netRefund = Math.round((grossDeposit - arrearsDeduction - inspectionDamages) * 100) / 100;
+  res.json({
+    lease,
+    breakdown: {
+      principal,
+      interest,
+      grossDeposit,
+      arrearsDeduction,
+      inspectionDamages,
+      outgoingInspectionStatus: outgoingInsp?.status || "None Scheduled",
+      netRefund
+    }
+  });
+});
+leasesRouter.post("/:id/settle-deposit", requireRole("agent"), (req, res) => {
+  const leaseId = Number(req.params.id);
+  const user = req.currentUser;
+  const {
+    arrears_deduction,
+    damages_deduction,
+    other_deduction,
+    other_description,
+    payout_reference
+  } = req.body;
+  const db = getDb();
+  const lease = db.prepare(`
+    SELECT l.*, un.unit_number, p.id AS property_id, p.name AS property_name, t.name AS tenant_name
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users t ON t.id = l.tenant_id
+    WHERE l.id = ?
+  `).get(leaseId);
+  if (!lease) {
+    res.status(404).json({ error: "Lease not found" });
+    return;
+  }
+  const principal = Number(lease.deposit_principal || 0);
+  const interest = Number(lease.deposit_interest_accrued || 0);
+  const gross = Math.round((principal + interest) * 100) / 100;
+  const arrears = Math.max(0, Number(arrears_deduction || 0));
+  const damages = Math.max(0, Number(damages_deduction || 0));
+  const other = Math.max(0, Number(other_deduction || 0));
+  const totalDeductions = Math.round((arrears + damages + other) * 100) / 100;
+  const netRefund = Math.round((gross - totalDeductions) * 100) / 100;
+  const ref = String(payout_reference || `DEP-SETTLE-${String(lease.lease_code).split("-").pop()}`).trim();
+  db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ?").run(leaseId);
+  db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  const summaryText = [
+    `SECTION 54 TRUST DEPOSIT SETTLEMENT STATEMENT`,
+    `Lease: ${String(lease.lease_code)} | Unit: ${String(lease.unit_number)}, ${String(lease.property_name)}`,
+    `Tenant: ${String(lease.tenant_name)} | Reference: ${ref}`,
+    `Deposit Principal: R ${principal.toFixed(2)} + Interest Accrued: R ${interest.toFixed(2)} = Gross: R ${gross.toFixed(2)}`,
+    `Less Arrears: R ${arrears.toFixed(2)} | Less Inspection Damages: R ${damages.toFixed(2)} | Less Other (${String(other_description || "N/A")}): R ${other.toFixed(2)}`,
+    `Net Deposit Refund to Tenant: R ${Math.max(0, netRefund).toFixed(2)}${netRefund < 0 ? ` (Shortfall Owed by Tenant: R ${Math.abs(netRefund).toFixed(2)})` : ""}`
+  ].join("\n");
+  db.prepare(`
+    INSERT INTO documents (title, category, property_id, lease_id, owner_user_id, visibility, file_name, file_size, summary_content)
+    VALUES (?, 'Trust & Deposit Settlement', ?, ?, ?, 'both', ?, '145 KB', ?)
+  `).run(
+    `Deposit Settlement \u2014 ${String(lease.lease_code)} (${String(lease.tenant_name)})`,
+    Number(lease.property_id),
+    leaseId,
+    Number(lease.tenant_id),
+    `Deposit_Settlement_${String(lease.lease_code)}.pdf`,
+    summaryText
+  );
+  db.prepare(`
+    INSERT INTO messages (thread_subject, participant_user_id, sender_user_id, property_id, body, is_read_by_agent, is_read_by_participant)
+    VALUES (?, ?, ?, ?, ?, 1, 0)
+  `).run(
+    `Deposit Settlement Finalized \u2014 ${String(lease.lease_code)}`,
+    Number(lease.tenant_id),
+    user.id,
+    Number(lease.property_id),
+    `Your Section 54 trust deposit settlement for ${String(lease.unit_number)}, ${String(lease.property_name)} has been finalized (Ref: ${ref}). Gross Trust Held: R ${gross.toFixed(2)} | Total Deductions: R ${totalDeductions.toFixed(2)} | Net Refund: R ${Math.max(0, netRefund).toFixed(2)}.`
+  );
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    "Trust Accounting",
+    `Settled Deposit & Vacated ${String(lease.unit_number)} (${String(lease.lease_code)})`,
+    `Gross R ${gross.toFixed(2)} \u2212 Deductions R ${totalDeductions.toFixed(2)} = Net Refund R ${Math.max(0, netRefund).toFixed(2)} (Ref: ${ref}).`
+  );
+  res.json({ ok: true, gross, totalDeductions, netRefund, reference: ref });
 });
 
 // server/routes/financials.ts
@@ -4738,7 +4942,12 @@ financialsRouter.post("/rent-run", requireRole("agent"), (req, res) => {
         JOIN units un ON un.id = l.unit_id
         JOIN properties p ON p.id = un.property_id
         WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
-      `).all(req.currentUser.id) : db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all();
+      `).all(req.currentUser.id) : db.prepare(`
+        SELECT l.* FROM leases l
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ? AND l.status != 'Ended'
+      `).all(req.currentUser.agency_id || 1);
   let createdCount = 0;
   const checkStmt = db.prepare("SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?");
   const insertStmt = db.prepare(`
@@ -4768,6 +4977,13 @@ financialsRouter.post("/rent-run", requireRole("agent"), (req, res) => {
     );
     createdCount += 1;
   }
+  logAgencyActivity(
+    req.currentUser.agency_id || 1,
+    req.currentUser,
+    "Financials",
+    `Monthly Rent Roll Run (${period})`,
+    `Generated ${createdCount} rent & municipal utility invoices.`
+  );
   res.json({ ok: true, createdCount, billing_period: period });
 });
 financialsRouter.post("/invoices/:id/pay", requireRole("agent", "tenant"), (req, res) => {
@@ -4876,7 +5092,11 @@ financialsRouter.post("/statements/generate", requireRole("agent"), (req, res) =
   const { billing_period } = req.body;
   const period = billing_period || "2026-12";
   const db = getDb();
-  const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all();
+  const landlords = req.currentUser.role === "agent" ? db.prepare(`
+          SELECT DISTINCT u.* FROM users u
+          JOIN properties p ON p.landlord_id = u.id
+          WHERE u.role = 'landlord' AND p.assigned_agent_id = ?
+        `).all(req.currentUser.id) : db.prepare("SELECT * FROM users WHERE role = 'landlord' AND agency_id = ?").all(req.currentUser.agency_id || 1);
   let generated = 0;
   for (const ld of landlords) {
     const ldId = Number(ld.id);
@@ -4938,7 +5158,10 @@ maintenanceRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -4972,8 +5195,13 @@ maintenanceRouter.get("/", (req, res) => {
       END,
       mt.created_at DESC
   `;
-  const tickets = params.length ? db.prepare(sql).all(...params) : db.prepare(sql).all();
-  const contractors = db.prepare("SELECT * FROM contractors ORDER BY rating DESC, company_name ASC").all();
+  const ticketsRaw = params.length ? db.prepare(sql).all(...params) : db.prepare(sql).all();
+  const quoteStmt = db.prepare("SELECT * FROM maintenance_quotes WHERE ticket_id = ? ORDER BY amount ASC, id ASC");
+  const tickets = ticketsRaw.map((t) => ({
+    ...t,
+    quotes: quoteStmt.all(Number(t.id))
+  }));
+  const contractors = db.prepare("SELECT * FROM contractors WHERE COALESCE(agency_id, 1) = ? ORDER BY rating DESC, company_name ASC").all(user.agency_id || 1);
   res.json({ tickets, contractors });
 });
 maintenanceRouter.post("/", requireRole("agent", "tenant"), (req, res) => {
@@ -5105,10 +5333,12 @@ maintenanceRouter.post("/contractors", requireRole("agent"), (req, res) => {
     return;
   }
   const db = getDb();
+  const agencyId = req.currentUser.agency_id || 1;
   const result = db.prepare(`
-    INSERT INTO contractors (company_name, contact_person, trade, phone, email, callout_fee, rating, verified_insured)
-    VALUES (?, ?, ?, ?, ?, ?, 4.8, 1)
+    INSERT INTO contractors (agency_id, company_name, contact_person, trade, phone, email, callout_fee, rating, verified_insured)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 4.8, 1)
   `).run(
+    agencyId,
     String(company_name),
     String(contact_person || ""),
     String(trade),
@@ -5117,6 +5347,78 @@ maintenanceRouter.post("/contractors", requireRole("agent"), (req, res) => {
     Number(callout_fee || 550)
   );
   res.status(201).json({ id: Number(result.lastInsertRowid) });
+});
+maintenanceRouter.post("/:id/quotes", requireRole("agent"), (req, res) => {
+  const ticketId = Number(req.params.id);
+  const { contractor_id, contractor_name, amount, lead_time_days, scope_notes } = req.body;
+  if (!amount || Number(amount) <= 0) {
+    res.status(400).json({ error: "A valid quote amount (ZAR) is required" });
+    return;
+  }
+  const db = getDb();
+  let resolvedName = String(contractor_name || "").trim();
+  const cid = contractor_id ? Number(contractor_id) : null;
+  if (cid && !resolvedName) {
+    const cRow = db.prepare("SELECT company_name FROM contractors WHERE id = ?").get(cid);
+    resolvedName = cRow?.company_name || "Contractor";
+  }
+  if (!resolvedName) resolvedName = "External Contractor";
+  const result = db.prepare(`
+    INSERT INTO maintenance_quotes (ticket_id, contractor_id, contractor_name, amount, lead_time_days, scope_notes, status)
+    VALUES (?, ?, ?, ?, ?, ?, 'Pending')
+  `).run(ticketId, cid, resolvedName, Number(amount), Number(lead_time_days || 2), String(scope_notes || "").trim());
+  db.prepare("UPDATE maintenance_tickets SET status = CASE WHEN status = 'Reported' THEN 'Awaiting Quote' ELSE status END WHERE id = ?").run(ticketId);
+  const quote = db.prepare("SELECT * FROM maintenance_quotes WHERE id = ?").get(Number(result.lastInsertRowid));
+  res.status(201).json({ quote });
+});
+maintenanceRouter.post("/:id/quotes/:quoteId/accept", requireRole("agent"), (req, res) => {
+  const ticketId = Number(req.params.id);
+  const quoteId = Number(req.params.quoteId);
+  const user = req.currentUser;
+  const db = getDb();
+  const quote = db.prepare("SELECT * FROM maintenance_quotes WHERE id = ? AND ticket_id = ?").get(quoteId, ticketId);
+  const ticket = db.prepare(`
+    SELECT mt.*, ld.maintenance_auto_approve_limit
+    FROM maintenance_tickets mt
+    JOIN units un ON un.id = mt.unit_id
+    JOIN properties p ON p.id = un.property_id
+    JOIN users ld ON ld.id = p.landlord_id
+    WHERE mt.id = ?
+  `).get(ticketId);
+  if (!quote || !ticket) {
+    res.status(404).json({ error: "Work order or quote not found" });
+    return;
+  }
+  db.prepare("UPDATE maintenance_quotes SET status = CASE WHEN id = ? THEN 'Accepted' ELSE 'Declined' END WHERE ticket_id = ?").run(quoteId, ticketId);
+  const amount = Number(quote.amount);
+  const limit = Number(ticket.maintenance_auto_approve_limit || 2500);
+  const needsLandlord = amount > limit;
+  const nextStatus = needsLandlord ? "Pending Landlord Approval" : "Approved & Scheduled";
+  const nextApproval = needsLandlord ? "Pending" : "Not Required";
+  db.prepare(`
+    UPDATE maintenance_tickets
+    SET contractor_id = COALESCE(?, contractor_id),
+        quoted_amount = ?,
+        quote_description = ?,
+        status = ?,
+        landlord_approval_status = ?
+    WHERE id = ?
+  `).run(
+    quote.contractor_id ? Number(quote.contractor_id) : null,
+    amount,
+    String(quote.scope_notes || `Accepted quote from ${String(quote.contractor_name)} (${Number(quote.lead_time_days || 2)}d lead time).`),
+    nextStatus,
+    nextApproval,
+    ticketId
+  );
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    "Maintenance",
+    `Accepted Quote for ${String(ticket.ticket_code)} (${String(quote.contractor_name)})`,
+    `R ${amount.toFixed(2)} \u2014 ${needsLandlord ? "Routed to Landlord for mandate approval." : "Auto-approved within owner mandate."}`
+  );
+  res.json({ ok: true, status: nextStatus, landlord_approval_status: nextApproval, needsLandlord });
 });
 
 // server/routes/inspections.ts
@@ -5127,7 +5429,10 @@ inspectionsRouter.get("/", (req, res) => {
   const db = getDb();
   let where = "";
   const params = [];
-  if (user.role === "agent") {
+  if (user.role === "agency") {
+    where = "WHERE p.agency_id = ?";
+    params.push(user.agency_id || 1);
+  } else if (user.role === "agent") {
     where = "WHERE p.assigned_agent_id = ?";
     params.push(user.id);
   } else if (user.role === "landlord") {
@@ -5152,10 +5457,27 @@ inspectionsRouter.get("/", (req, res) => {
   `;
   const inspections = params.length ? db.prepare(sql).all(...params) : db.prepare(sql).all();
   const itemStmt = db.prepare("SELECT * FROM inspection_items WHERE inspection_id = ? ORDER BY id ASC");
-  const enriched = inspections.map((insp) => ({
-    ...insp,
-    items: itemStmt.all(Number(insp.id))
-  }));
+  const ingoingLookupStmt = db.prepare(`
+    SELECT id FROM inspections
+    WHERE unit_id = ? AND inspection_type = 'Ingoing' AND id != ?
+    ORDER BY scheduled_date DESC, id DESC
+    LIMIT 1
+  `);
+  const enriched = inspections.map((insp) => {
+    const items = itemStmt.all(Number(insp.id));
+    let ingoing_baseline = [];
+    if (insp.inspection_type !== "Ingoing") {
+      const ingoingRow = ingoingLookupStmt.get(Number(insp.unit_id), Number(insp.id));
+      if (ingoingRow) {
+        ingoing_baseline = itemStmt.all(ingoingRow.id);
+      }
+    }
+    return {
+      ...insp,
+      items,
+      ingoing_baseline
+    };
+  });
   res.json({ inspections: enriched });
 });
 inspectionsRouter.post("/", requireRole("agent"), (req, res) => {
@@ -5258,6 +5580,68 @@ inspectionsRouter.post("/:id/tenant-sign", requireRole("tenant"), (req, res) => 
     WHERE id = ?
   `).run(tenant_overall_comment || "Acknowledged and co-signed via Tenant Portal.", inspId);
   res.json({ ok: true });
+});
+inspectionsRouter.post("/:id/items", requireRole("agent"), (req, res) => {
+  const inspId = Number(req.params.id);
+  const { room_area, condition, agent_notes } = req.body;
+  if (!room_area?.trim()) {
+    res.status(400).json({ error: "Room / area name is required" });
+    return;
+  }
+  const db = getDb();
+  const result = db.prepare(`
+    INSERT INTO inspection_items (inspection_id, room_area, condition, agent_notes)
+    VALUES (?, ?, ?, ?)
+  `).run(inspId, room_area.trim(), condition || "Good", (agent_notes || "").trim());
+  const item = db.prepare("SELECT * FROM inspection_items WHERE id = ?").get(Number(result.lastInsertRowid));
+  res.status(201).json({ item });
+});
+inspectionsRouter.post("/:id/items/:itemId/create-ticket", requireRole("agent"), (req, res) => {
+  const inspId = Number(req.params.id);
+  const itemId = Number(req.params.itemId);
+  const user = req.currentUser;
+  const db = getDb();
+  const insp = db.prepare(`
+    SELECT i.*, un.unit_number, p.name AS property_name, l.tenant_id
+    FROM inspections i
+    JOIN units un ON un.id = i.unit_id
+    JOIN properties p ON p.id = un.property_id
+    LEFT JOIN leases l ON l.id = i.lease_id
+    WHERE i.id = ?
+  `).get(inspId);
+  const item = db.prepare("SELECT * FROM inspection_items WHERE id = ? AND inspection_id = ?").get(itemId, inspId);
+  if (!insp || !item) {
+    res.status(404).json({ error: "Inspection or room item not found" });
+    return;
+  }
+  const code = `MNT-2026-${Math.floor(200 + Math.random() * 799)}`;
+  const estCost = Number(item.estimated_repair_cost || 0);
+  const resp = item.responsibility === "Tenant Deposit" ? "Tenant" : "Landlord";
+  const title = `${String(insp.inspection_type)} Snag: ${String(item.room_area)}`;
+  const desc = `Auto-created from ${String(insp.inspection_type)} inspection (${String(insp.scheduled_date)}) at ${String(insp.unit_number)}, ${String(insp.property_name)}. Condition: ${String(item.condition)}. Notes: ${String(item.agent_notes || "Action required.")}`;
+  const result = db.prepare(`
+    INSERT INTO maintenance_tickets (
+      ticket_code, unit_id, tenant_id, title, description, category, priority,
+      status, quoted_amount, cost_responsibility, access_instructions
+    ) VALUES (?, ?, ?, ?, ?, 'General Maintenance', ?, 'Reported', ?, ?, 'Coordinate access via Managing Agent.')
+  `).run(
+    code,
+    Number(insp.unit_id),
+    insp.tenant_id ? Number(insp.tenant_id) : null,
+    title,
+    desc,
+    item.condition === "Damaged / Action Needed" ? "High" : "Medium",
+    estCost > 0 ? estCost : null,
+    resp
+  );
+  logAgencyActivity(
+    user.agency_id || 1,
+    user,
+    "Inspections",
+    `Converted Inspection Snag \u2192 ${code}`,
+    `${String(item.room_area)} (${String(insp.unit_number)}, ${String(insp.property_name)}) logged for repair.`
+  );
+  res.status(201).json({ id: Number(result.lastInsertRowid), ticket_code: code });
 });
 
 // server/routes/communications.ts
@@ -6784,6 +7168,13 @@ agencyRouter.post("/invitations", requireRole("agency"), (req, res) => {
     Number(monthly_target || 15e3)
   );
   const invitation = db.prepare("SELECT * FROM agent_invitations WHERE id = ?").get(Number(result.lastInsertRowid));
+  logAgencyActivity(
+    agencyId,
+    user,
+    "Team & Invites",
+    `Invited New Agent: ${agent_name.trim()}`,
+    `Sent sign-up invitation to ${cleanEmail} (${String(branch || user.branch || "Main Branch")} Branch, ${Number(agent_split_pct || 60)}% split).`
+  );
   res.status(201).json({
     invitation,
     agencyName,
@@ -6800,6 +7191,17 @@ agencyRouter.delete("/invitations/:id", requireRole("agency"), (req, res) => {
     WHERE id = ? AND agency_id = ? AND status = 'Pending'
   `).run(id, agencyId);
   res.json({ ok: true });
+});
+agencyRouter.get("/activity", requireRole("agency"), (req, res) => {
+  const agencyId = req.currentUser.agency_id || 1;
+  const db = getDb();
+  const logs = db.prepare(`
+    SELECT * FROM activity_logs
+    WHERE agency_id = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT 30
+  `).all(agencyId);
+  res.json({ logs });
 });
 
 // server/routes/work.ts

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getDb } from '../db.ts';
+import { getDb, logAgencyActivity } from '../db.ts';
 import { requireRole } from '../middleware.ts';
 import type { AuthedRequest } from '../middleware.ts';
 
@@ -132,7 +132,12 @@ financialsRouter.post('/rent-run', requireRole('agent'), (req: AuthedRequest, re
         JOIN properties p ON p.id = un.property_id
         WHERE p.assigned_agent_id = ? AND l.status != 'Ended'
       `).all(req.currentUser!.id) as Array<Record<string, unknown>>)
-    : (db.prepare("SELECT * FROM leases WHERE status != 'Ended'").all() as Array<Record<string, unknown>>);
+    : (db.prepare(`
+        SELECT l.* FROM leases l
+        JOIN units un ON un.id = l.unit_id
+        JOIN properties p ON p.id = un.property_id
+        WHERE p.agency_id = ? AND l.status != 'Ended'
+      `).all(req.currentUser!.agency_id || 1) as Array<Record<string, unknown>>);
 
   let createdCount = 0;
   const checkStmt = db.prepare('SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?');
@@ -156,6 +161,14 @@ financialsRouter.post('/rent-run', requireRole('agent'), (req: AuthedRequest, re
     );
     createdCount += 1;
   }
+
+  logAgencyActivity(
+    req.currentUser!.agency_id || 1,
+    req.currentUser!,
+    'Financials',
+    `Monthly Rent Roll Run (${period})`,
+    `Generated ${createdCount} rent & municipal utility invoices.`
+  );
 
   res.json({ ok: true, createdCount, billing_period: period });
 });
@@ -297,7 +310,15 @@ financialsRouter.post('/statements/generate', requireRole('agent'), (req: Authed
   const period = billing_period || '2026-12';
   const db = getDb();
 
-  const landlords = db.prepare("SELECT * FROM users WHERE role = 'landlord'").all() as Array<Record<string, unknown>>;
+  const landlords = (
+    req.currentUser!.role === 'agent'
+      ? db.prepare(`
+          SELECT DISTINCT u.* FROM users u
+          JOIN properties p ON p.landlord_id = u.id
+          WHERE u.role = 'landlord' AND p.assigned_agent_id = ?
+        `).all(req.currentUser!.id)
+      : db.prepare("SELECT * FROM users WHERE role = 'landlord' AND agency_id = ?").all(req.currentUser!.agency_id || 1)
+  ) as Array<Record<string, unknown>>;
   let generated = 0;
 
   for (const ld of landlords) {

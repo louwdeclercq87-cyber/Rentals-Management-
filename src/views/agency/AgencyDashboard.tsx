@@ -1,19 +1,24 @@
 import { useEffect, useState } from 'react';
 import {
-  Building2, Wallet, Landmark, Users, ShieldAlert, TrendingUp, Award, ArrowUpRight, Flame,
+  Building2, Wallet, Landmark, Users, ShieldAlert, TrendingUp, Award, ArrowUpRight, Flame, Activity,
 } from 'lucide-react';
 import { apiFetch, formatZAR, formatPeriod, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge } from '../../components/ui.tsx';
 import { AgentSummaryDrawer } from '../../components/AgentSummaryDrawer.tsx';
 import { LandlordVerificationQueue } from '../../components/LandlordVerificationQueue.tsx';
-import type { AgencyOverviewData } from '../../types.ts';
+import { TenantVerificationQueue } from '../../components/TenantVerificationQueue.tsx';
+import type { AgencyOverviewData, ActivityLogItem } from '../../types.ts';
 
 export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => void }) {
   const [data, setData] = useState<AgencyOverviewData | null>(null);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
 
   useEffect(() => {
     apiFetch<AgencyOverviewData>('/api/agency/overview').then(setData);
+    apiFetch<{ logs: ActivityLogItem[] }>('/api/agency/activity')
+      .then((res) => setActivityLogs(res.logs || []))
+      .catch(() => setActivityLogs([]));
   }, []);
 
   if (!data) {
@@ -251,6 +256,43 @@ export function AgencyDashboard({ onNavigate }: { onNavigate: (view: string) => 
         </div>
       </div>
       <LandlordVerificationQueue compact />
+      <TenantVerificationQueue />
+
+      {/* Live Agency Operations & Audit Feed */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-violet-600" />
+            Agency Operations &amp; Audit Feed ({activityLogs.length})
+          </h3>
+          <span className="text-[11px] font-semibold text-slate-400">Real-time agency-scoped audit trail</span>
+        </div>
+        {activityLogs.length === 0 ? (
+          <p className="text-xs text-slate-500 py-2">
+            No operational events recorded yet. Actions like agent invitations, rent roll runs, trust interest postings, deposit settlements, and maintenance approvals will appear here automatically.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+            {activityLogs.map((log) => (
+              <div key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-violet-50 text-violet-800 border border-violet-200">
+                      {log.category}
+                    </span>
+                    <span className="font-bold text-slate-900">{log.title}</span>
+                  </div>
+                  {log.detail && <p className="text-slate-600 mt-0.5">{log.detail}</p>}
+                </div>
+                <div className="text-right text-[11px] text-slate-400 shrink-0">
+                  <p className="font-semibold text-slate-600">{log.actor_name}</p>
+                  <p>{formatDateSA(log.created_at)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <AgentSummaryDrawer agentId={selectedAgentId} onClose={() => setSelectedAgentId(null)} />
     </div>

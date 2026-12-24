@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Play, CreditCard, AlertTriangle, Printer, Send, CheckCircle2, Plus } from 'lucide-react';
+import { Play, CreditCard, AlertTriangle, Printer, Send, CheckCircle2, Plus, Download, TrendingUp } from 'lucide-react';
 import { apiFetch, formatZAR, formatDateSA, formatPeriod } from '../../api.ts';
 import { StatusBadge, TabBar, Modal } from '../../components/ui.tsx';
 import { PrintableModal } from '../../components/PrintableModal.tsx';
@@ -57,6 +57,63 @@ export function FinancialsView() {
   const periods = Array.from(new Set(invoices.map((i) => i.billing_period))).sort().reverse();
   const visibleInvoices = periodFilter === 'All' ? invoices : invoices.filter((i) => i.billing_period === periodFilter);
   const arrearsInvoices = invoices.filter((i) => i.total_amount - i.amount_paid > 0.01);
+
+  const periodBilled = visibleInvoices.reduce((s, i) => s + i.total_amount, 0);
+  const periodCollected = visibleInvoices.reduce((s, i) => s + i.amount_paid, 0);
+  const periodOutstanding = Math.max(0, periodBilled - periodCollected);
+  const periodRate = periodBilled > 0 ? Math.round((periodCollected / periodBilled) * 100) : 0;
+
+  // 30 / 60 / 90+ Day Arrears Aging Buckets
+  const refNow = new Date('2026-12-24T00:00:00Z').getTime();
+  const agingBuckets = arrearsInvoices.reduce(
+    (acc, inv) => {
+      const bal = Math.max(0, inv.total_amount - inv.amount_paid);
+      const dueTs = new Date(`${inv.due_date}T00:00:00Z`).getTime();
+      const overdueDays = Math.floor((refNow - dueTs) / (1000 * 60 * 60 * 24));
+      if (overdueDays <= 0) { acc.current += bal; acc.currentCount += 1; }
+      else if (overdueDays <= 30) { acc.d30 += bal; acc.d30Count += 1; }
+      else if (overdueDays <= 60) { acc.d60 += bal; acc.d60Count += 1; }
+      else { acc.d90 += bal; acc.d90Count += 1; }
+      return acc;
+    },
+    { current: 0, currentCount: 0, d30: 0, d30Count: 0, d60: 0, d60Count: 0, d90: 0, d90Count: 0 }
+  );
+
+  function exportInvoicesCsv() {
+    const header = ['Invoice #', 'Tenant', 'Property', 'Unit', 'Period', 'Due Date', 'Rent (ZAR)', 'Utilities (ZAR)', 'Total (ZAR)', 'Paid (ZAR)', 'Balance (ZAR)', 'Status'];
+    const rows = visibleInvoices.map((i) => {
+      const utils = i.utilities_electricity + i.utilities_water + i.utilities_refuse_sewerage + i.other_charges;
+      const bal = Math.max(0, i.total_amount - i.amount_paid);
+      return [i.invoice_number, i.tenant_name, i.property_name, i.unit_number, i.billing_period, i.due_date, i.rent_amount.toFixed(2), utils.toFixed(2), i.total_amount.toFixed(2), i.amount_paid.toFixed(2), bal.toFixed(2), i.status];
+    });
+    const csv = [header, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rent_roll_invoices_${periodFilter}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${visibleInvoices.length} invoices to CSV.`);
+  }
+
+  function exportStatementsCsv() {
+    const header = ['Statement #', 'Landlord', 'Entity', 'Period', 'Gross Collected', 'Mgmt Fee Excl VAT', 'VAT 15%', 'Maintenance', 'Net Payout', 'Status', 'Reference'];
+    const rows = statements.map((s) => [
+      s.statement_number, s.landlord_name, s.entity_name, s.billing_period,
+      s.gross_collected.toFixed(2), s.management_fee_excl_vat.toFixed(2), s.vat_on_fee.toFixed(2),
+      s.maintenance_deductions.toFixed(2), s.net_payout.toFixed(2), s.status, s.payout_reference || '',
+    ]);
+    const csv = [header, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'landlord_remittance_statements.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${statements.length} landlord remittance statements to CSV.`);
+  }
 
   async function handleRecordPayment(e: React.FormEvent) {
     e.preventDefault();
@@ -134,6 +191,12 @@ export function FinancialsView() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button
+            onClick={tab === 'statements' ? exportStatementsCsv : exportInvoicesCsv}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
             onClick={() => setShowCustomInv(true)}
             className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold flex items-center gap-1.5"
           >
@@ -160,6 +223,26 @@ export function FinancialsView() {
 
       {tab === 'invoices' && (
         <div className="space-y-4">
+          {/* Period Collection Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-slate-500">Total Billed</p>
+              <p className="text-xl font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatZAR(periodBilled)}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-emerald-700">Collected</p>
+              <p className="text-xl font-extrabold text-emerald-700 mt-0.5 tabular-nums">{formatZAR(periodCollected)}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-rose-700">Outstanding</p>
+              <p className="text-xl font-extrabold text-rose-700 mt-0.5 tabular-nums">{formatZAR(periodOutstanding)}</p>
+            </div>
+            <div className="bg-slate-900 text-white rounded-2xl p-4">
+              <p className="text-[11px] font-bold uppercase text-emerald-300 flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" /> Collection Rate</p>
+              <p className="text-xl font-extrabold mt-0.5 tabular-nums">{periodRate}%</p>
+            </div>
+          </div>
+
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-500">Billing Period:</span>
             <select
@@ -242,6 +325,30 @@ export function FinancialsView() {
 
       {tab === 'arrears' && (
         <div className="space-y-4">
+          {/* 30 / 60 / 90+ Day Arrears Aging Buckets */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-slate-500">Current / Not Yet Overdue</p>
+              <p className="text-lg font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatZAR(agingBuckets.current)}</p>
+              <p className="text-[11px] text-slate-500">{agingBuckets.currentCount} account(s)</p>
+            </div>
+            <div className="bg-amber-50/70 rounded-2xl border border-amber-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-amber-800">1–30 Days Overdue</p>
+              <p className="text-lg font-extrabold text-amber-900 mt-0.5 tabular-nums">{formatZAR(agingBuckets.d30)}</p>
+              <p className="text-[11px] text-amber-700">{agingBuckets.d30Count} account(s)</p>
+            </div>
+            <div className="bg-orange-50/70 rounded-2xl border border-orange-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-orange-800">31–60 Days (CPA Notice)</p>
+              <p className="text-lg font-extrabold text-orange-900 mt-0.5 tabular-nums">{formatZAR(agingBuckets.d60)}</p>
+              <p className="text-[11px] text-orange-700">{agingBuckets.d60Count} account(s)</p>
+            </div>
+            <div className="bg-rose-50/80 rounded-2xl border border-rose-200 p-4">
+              <p className="text-[11px] font-bold uppercase text-rose-800">60+ Days (Legal Risk)</p>
+              <p className="text-lg font-extrabold text-rose-900 mt-0.5 tabular-nums">{formatZAR(agingBuckets.d90)}</p>
+              <p className="text-[11px] text-rose-700">{agingBuckets.d90Count} account(s)</p>
+            </div>
+          </div>
+
           {arrearsInvoices.length === 0 ? (
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-8 text-center">
               <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />

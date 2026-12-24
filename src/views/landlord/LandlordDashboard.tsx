@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Building2, Wallet, Landmark, AlertCircle, CheckCircle2, XCircle, Wrench, UserCheck } from 'lucide-react';
+import { Building2, Wallet, Landmark, AlertCircle, CheckCircle2, XCircle, Wrench, UserCheck, TrendingUp } from 'lucide-react';
 import { apiFetch, formatZAR, formatPeriod, formatDateSA } from '../../api.ts';
 import { StatCard, StatusBadge } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
@@ -84,6 +84,13 @@ export function LandlordDashboard({ onNavigate }: { onNavigate: (view: string) =
 
   const { kpis, pendingQuotes, reviewApplicants, statementHistory, unitsOverview } = data;
   const maxVal = Math.max(...statementHistory.map((s) => Math.max(s.gross, s.net)), 1);
+  const totalHistGross = statementHistory.reduce((s, r) => s + r.gross, 0);
+  const totalHistNet = statementHistory.reduce((s, r) => s + r.net, 0);
+  const totalHistFees = statementHistory.reduce((s, r) => s + r.fees, 0);
+  const totalHistMaint = statementHistory.reduce((s, r) => s + r.maintenance, 0);
+  const netMarginPct = totalHistGross > 0 ? Math.round((totalHistNet / totalHistGross) * 1000) / 10 : 0;
+  const annualizedGross = unitsOverview.reduce((s, u) => s + Number(u.monthly_rent || 0) * 12, 0);
+  const annualizedNetEst = Math.round(annualizedGross * (netMarginPct > 0 ? netMarginPct / 100 : 0.908));
 
   return (
     <div className="space-y-6">
@@ -214,6 +221,43 @@ export function LandlordDashboard({ onNavigate }: { onNavigate: (view: string) =
           </div>
         </div>
       )}
+
+      {/* Owner Yield & Margin Analyzer */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-amber-600" />
+              Portfolio Yield &amp; Net Operating Margin Analyzer
+            </h3>
+            <p className="text-xs text-slate-500">
+              Live owner cashflow retention after management fees (+15% VAT) and maintenance deductions.
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            Net Owner Margin: {netMarginPct > 0 ? `${netMarginPct}%` : '—'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <p className="text-slate-500 font-semibold">Annualized Gross Rent</p>
+            <p className="text-lg font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatZAR(annualizedGross)}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+            <p className="text-emerald-800 font-semibold">Est. Annual Net Income</p>
+            <p className="text-lg font-extrabold text-emerald-900 mt-0.5 tabular-nums">{formatZAR(annualizedNetEst)}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+            <p className="text-amber-800 font-semibold">YTD Mgmt Fees + VAT</p>
+            <p className="text-lg font-extrabold text-amber-900 mt-0.5 tabular-nums">{formatZAR(totalHistFees)}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-rose-50/60 border border-rose-200">
+            <p className="text-rose-800 font-semibold">YTD Maintenance Spend</p>
+            <p className="text-lg font-extrabold text-rose-900 mt-0.5 tabular-nums">{formatZAR(totalHistMaint)}</p>
+          </div>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* 6-Month Net Payout Chart */}

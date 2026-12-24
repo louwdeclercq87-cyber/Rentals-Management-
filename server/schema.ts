@@ -191,6 +191,7 @@ export function createSchema(db: DatabaseSync): void {
 
     CREATE TABLE IF NOT EXISTS contractors (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agency_id INTEGER NOT NULL DEFAULT 1,
       company_name TEXT NOT NULL,
       contact_person TEXT NOT NULL,
       trade TEXT NOT NULL,
@@ -505,6 +506,30 @@ export function createSchema(db: DatabaseSync): void {
       accepted_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       accepted_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_quotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL REFERENCES maintenance_tickets(id) ON DELETE CASCADE,
+      contractor_id INTEGER REFERENCES contractors(id) ON DELETE SET NULL,
+      contractor_name TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0,
+      lead_time_days INTEGER NOT NULL DEFAULT 2,
+      scope_notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending', 'Accepted', 'Declined')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agency_id INTEGER NOT NULL DEFAULT 1,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT 'System',
+      actor_role TEXT NOT NULL DEFAULT 'agent',
+      category TEXT NOT NULL DEFAULT 'Operations',
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 }
