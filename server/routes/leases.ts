@@ -337,6 +337,14 @@ leasesRouter.post('/:id/settle-deposit', requireRole('agent'), (req: AuthedReque
     res.status(404).json({ error: 'Lease not found' });
     return;
   }
+  if (String(lease.status) === 'Ended') {
+    res.status(409).json({ error: 'Deposit for this lease has already been settled' });
+    return;
+  }
+  if (String(lease.status) !== 'Notice Given') {
+    res.status(409).json({ error: 'Deposit settlement is only allowed after notice to vacate has been logged' });
+    return;
+  }
 
   const principal = Number(lease.deposit_principal || 0);
   const interest = Number(lease.deposit_interest_accrued || 0);

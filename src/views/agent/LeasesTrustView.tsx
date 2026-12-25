@@ -343,7 +343,7 @@ export function LeasesTrustView() {
                           <AlertCircle className="w-3.5 h-3.5" /> Notice
                         </button>
                       )}
-                      {l.status !== 'Ended' && (
+                      {l.status === 'Notice Given' && (
                         <button
                           onClick={() => openDepositSettlement(l)}
                           className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold flex items-center gap-1"
