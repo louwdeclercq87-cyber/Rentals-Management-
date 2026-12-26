@@ -203,6 +203,7 @@ export function LeasesTrustView() {
   }
 
   const allUnits = properties.flatMap((p) => p.units.map((u) => ({ ...u, property_name: p.name })));
+  const leasableUnits = allUnits.filter((u) => !u.active_lease_id && u.status !== 'Occupied');
   const filteredLeases = leases.filter((l) => {
     if (statusFilter !== 'All' && l.status !== statusFilter) return false;
     if (searchQuery.trim()) {
@@ -628,7 +629,7 @@ export function LeasesTrustView() {
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
               >
-                {allUnits.map((u) => (
+                {leasableUnits.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.property_name} — {u.unit_number} ({u.status} • {formatZAR(u.market_rent)})
                   </option>

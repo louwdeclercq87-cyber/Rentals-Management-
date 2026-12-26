@@ -4382,6 +4382,15 @@ applicationsRouter.post("/:id/onboard", requireRole("agent"), (req, res) => {
     res.status(404).json({ error: "Application not found" });
     return;
   }
+  if (String(appRow.stage) === "Onboarded") {
+    res.status(409).json({ error: "This application is already onboarded" });
+    return;
+  }
+  const existingLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(Number(appRow.unit_id));
+  if (existingLease) {
+    res.status(409).json({ error: `This unit already has an active lease (${existingLease.lease_code})` });
+    return;
+  }
   const existingUser = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)").get(String(appRow.applicant_email));
   let tenantId;
   if (existingUser) {
@@ -4545,6 +4554,11 @@ leasesRouter.post("/", requireRole("agent"), (req, res) => {
   `).get(Number(unit_id));
   if (!unitInfo) {
     res.status(404).json({ error: "Unit not found" });
+    return;
+  }
+  const existingLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitInfo.id);
+  if (existingLease) {
+    res.status(409).json({ error: `This unit already has an active lease (${existingLease.lease_code})` });
     return;
   }
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;
@@ -4784,7 +4798,10 @@ leasesRouter.post("/:id/settle-deposit", requireRole("agent"), (req, res) => {
   const netRefund = Math.round((gross - totalDeductions) * 100) / 100;
   const ref = String(payout_reference || `DEP-SETTLE-${String(lease.lease_code).split("-").pop()}`).trim();
   db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ?").run(leaseId);
-  db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  const remainingLease = db.prepare("SELECT id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(Number(lease.unit_id));
+  if (!remainingLease) {
+    db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  }
   const summaryText = [
     `SECTION 54 TRUST DEPOSIT SETTLEMENT STATEMENT`,
     `Lease: ${String(lease.lease_code)} | Unit: ${String(lease.unit_number)}, ${String(lease.property_name)}`,

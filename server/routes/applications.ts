@@ -252,6 +252,17 @@ applicationsRouter.post('/:id/onboard', requireRole('agent'), (req: AuthedReques
     return;
   }
 
+  if (String(appRow.stage) === 'Onboarded') {
+    res.status(409).json({ error: 'This application is already onboarded' });
+    return;
+  }
+
+  const existingLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(Number(appRow.unit_id)) as { id: number; lease_code: string } | undefined;
+  if (existingLease) {
+    res.status(409).json({ error: `This unit already has an active lease (${existingLease.lease_code})` });
+    return;
+  }
+
   const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(String(appRow.applicant_email)) as { id: number } | undefined;
   let tenantId: number;
 

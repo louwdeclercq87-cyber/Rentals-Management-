@@ -67,6 +67,12 @@ leasesRouter.post('/', requireRole('agent'), (req: AuthedRequest, res) => {
     return;
   }
 
+  const existingLease = db.prepare("SELECT id, lease_code FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(unitInfo.id) as { id: number; lease_code: string } | undefined;
+  if (existingLease) {
+    res.status(409).json({ error: `This unit already has an active lease (${existingLease.lease_code})` });
+    return;
+  }
+
   const code = `LSE-${String(start_date).slice(0, 4)}-${Math.floor(100 + Math.random() * 899)}`;
   const trustRef = `PP-TR-${unitInfo.id}-${Math.floor(100 + Math.random() * 899)}`;
   const rent = Number(monthly_rent);
@@ -348,9 +354,12 @@ leasesRouter.post('/:id/settle-deposit', requireRole('agent'), (req: AuthedReque
   const netRefund = Math.round((gross - totalDeductions) * 100) / 100;
   const ref = String(payout_reference || `DEP-SETTLE-${String(lease.lease_code).split('-').pop()}`).trim();
 
-  // Close lease & vacate unit
+  // Close lease. Vacate the unit only when no other live lease remains on it.
   db.prepare("UPDATE leases SET status = 'Ended' WHERE id = ?").run(leaseId);
-  db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  const remainingLease = db.prepare("SELECT id FROM leases WHERE unit_id = ? AND status != 'Ended' LIMIT 1").get(Number(lease.unit_id)) as { id: number } | undefined;
+  if (!remainingLease) {
+    db.prepare("UPDATE units SET status = 'Vacant' WHERE id = ?").run(Number(lease.unit_id));
+  }
 
   // Save formal Deposit Settlement Statement to Documents vault
   const summaryText = [
