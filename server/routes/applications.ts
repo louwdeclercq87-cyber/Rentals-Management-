@@ -201,6 +201,17 @@ applicationsRouter.put('/:id', requireRole('agent', 'landlord'), (req: AuthedReq
   const db = getDb();
 
   if (user.role === 'landlord') {
+    const owned = db.prepare(`
+      SELECT a.id
+      FROM applications a
+      JOIN units un ON un.id = a.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE a.id = ? AND p.landlord_id = ?
+    `).get(id, user.id) as { id: number } | undefined;
+    if (!owned) {
+      res.status(404).json({ error: 'Application not found' });
+      return;
+    }
     const rec = String(landlord_recommendation || 'Approved by Landlord');
     const nextStage = stage === 'Approved' || stage === 'Declined' ? String(stage) : null;
     db.prepare(`

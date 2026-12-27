@@ -184,6 +184,22 @@ maintenanceRouter.post('/:id/landlord-decision', requireRole('landlord', 'agent'
   }
 
   const db = getDb();
+  const ticket = db.prepare(`
+    SELECT mt.id, p.landlord_id
+    FROM maintenance_tickets mt
+    JOIN units un ON un.id = mt.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE mt.id = ?
+  `).get(ticketId) as { id: number; landlord_id: number } | undefined;
+  if (!ticket) {
+    res.status(404).json({ error: 'Ticket not found' });
+    return;
+  }
+  if (req.currentUser!.role === 'landlord' && Number(ticket.landlord_id) !== req.currentUser!.id) {
+    res.status(403).json({ error: 'Cannot decide maintenance for another landlord\'s property' });
+    return;
+  }
+
   const nextStatus = decision === 'Approved' ? 'Approved & Scheduled' : 'Awaiting Quote';
   db.prepare(`
     UPDATE maintenance_tickets

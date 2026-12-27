@@ -180,6 +180,26 @@ inspectionsRouter.post('/:id/tenant-sign', requireRole('tenant'), (req: AuthedRe
   };
 
   const db = getDb();
+  const insp = db.prepare(`
+    SELECT i.id, i.status, l.tenant_id
+    FROM inspections i
+    LEFT JOIN leases l ON l.id = i.lease_id
+    WHERE i.id = ?
+  `).get(inspId) as { id: number; status: string; tenant_id: number | null } | undefined;
+
+  if (!insp) {
+    res.status(404).json({ error: 'Inspection not found' });
+    return;
+  }
+  if (Number(insp.tenant_id) !== req.currentUser!.id) {
+    res.status(403).json({ error: 'Cannot sign another tenant\'s inspection' });
+    return;
+  }
+  if (insp.status !== 'Awaiting Tenant Sign-Off') {
+    res.status(409).json({ error: 'This inspection is not awaiting tenant sign-off' });
+    return;
+  }
+
   if (Array.isArray(item_comments)) {
     const stmt = db.prepare('UPDATE inspection_items SET tenant_notes = ? WHERE id = ? AND inspection_id = ?');
     for (const ic of item_comments) {

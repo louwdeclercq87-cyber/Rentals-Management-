@@ -4337,6 +4337,17 @@ applicationsRouter.put("/:id", requireRole("agent", "landlord"), (req, res) => {
   } = req.body;
   const db = getDb();
   if (user.role === "landlord") {
+    const owned = db.prepare(`
+      SELECT a.id
+      FROM applications a
+      JOIN units un ON un.id = a.unit_id
+      JOIN properties p ON p.id = un.property_id
+      WHERE a.id = ? AND p.landlord_id = ?
+    `).get(id, user.id);
+    if (!owned) {
+      res.status(404).json({ error: "Application not found" });
+      return;
+    }
     const rec = String(landlord_recommendation || "Approved by Landlord");
     const nextStage = stage === "Approved" || stage === "Declined" ? String(stage) : null;
     db.prepare(`
@@ -4610,13 +4621,26 @@ leasesRouter.post("/:id/renew", requireRole("agent"), (req, res) => {
 leasesRouter.post("/:id/respond-renewal", requireRole("tenant", "agent"), (req, res) => {
   const leaseId = Number(req.params.id);
   const { accept } = req.body;
+  const user = req.currentUser;
   const db = getDb();
   const lease = db.prepare("SELECT * FROM leases WHERE id = ?").get(leaseId);
   if (!lease) {
     res.status(404).json({ error: "Lease not found" });
     return;
   }
-  if (accept && lease.renewal_proposed_rent && lease.renewal_proposed_end_date) {
+  if (user.role === "tenant" && Number(lease.tenant_id) !== user.id) {
+    res.status(403).json({ error: "Cannot respond to another tenant's lease renewal" });
+    return;
+  }
+  if (typeof accept !== "boolean") {
+    res.status(400).json({ error: "accept must be true or false" });
+    return;
+  }
+  if (String(lease.status) !== "Renewal Offered" || !lease.renewal_proposed_rent || !lease.renewal_proposed_end_date) {
+    res.status(409).json({ error: "This lease does not have a renewal offer awaiting a response" });
+    return;
+  }
+  if (accept) {
     db.prepare(`
       UPDATE leases
       SET monthly_rent = ?, end_date = ?, status = 'Active',
@@ -5316,6 +5340,21 @@ maintenanceRouter.post("/:id/landlord-decision", requireRole("landlord", "agent"
     return;
   }
   const db = getDb();
+  const ticket = db.prepare(`
+    SELECT mt.id, p.landlord_id
+    FROM maintenance_tickets mt
+    JOIN units un ON un.id = mt.unit_id
+    JOIN properties p ON p.id = un.property_id
+    WHERE mt.id = ?
+  `).get(ticketId);
+  if (!ticket) {
+    res.status(404).json({ error: "Ticket not found" });
+    return;
+  }
+  if (req.currentUser.role === "landlord" && Number(ticket.landlord_id) !== req.currentUser.id) {
+    res.status(403).json({ error: "Cannot decide maintenance for another landlord's property" });
+    return;
+  }
   const nextStatus = decision === "Approved" ? "Approved & Scheduled" : "Awaiting Quote";
   db.prepare(`
     UPDATE maintenance_tickets
@@ -5565,6 +5604,24 @@ inspectionsRouter.post("/:id/tenant-sign", requireRole("tenant"), (req, res) => 
   const inspId = Number(req.params.id);
   const { tenant_overall_comment, item_comments } = req.body;
   const db = getDb();
+  const insp = db.prepare(`
+    SELECT i.id, i.status, l.tenant_id
+    FROM inspections i
+    LEFT JOIN leases l ON l.id = i.lease_id
+    WHERE i.id = ?
+  `).get(inspId);
+  if (!insp) {
+    res.status(404).json({ error: "Inspection not found" });
+    return;
+  }
+  if (Number(insp.tenant_id) !== req.currentUser.id) {
+    res.status(403).json({ error: "Cannot sign another tenant's inspection" });
+    return;
+  }
+  if (insp.status !== "Awaiting Tenant Sign-Off") {
+    res.status(409).json({ error: "This inspection is not awaiting tenant sign-off" });
+    return;
+  }
   if (Array.isArray(item_comments)) {
     const stmt = db.prepare("UPDATE inspection_items SET tenant_notes = ? WHERE id = ? AND inspection_id = ?");
     for (const ic of item_comments) {

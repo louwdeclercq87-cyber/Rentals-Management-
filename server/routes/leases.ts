@@ -142,7 +142,8 @@ leasesRouter.post('/:id/renew', requireRole('agent'), (req: AuthedRequest, res) 
 
 leasesRouter.post('/:id/respond-renewal', requireRole('tenant', 'agent'), (req: AuthedRequest, res) => {
   const leaseId = Number(req.params.id);
-  const { accept } = req.body as { accept: boolean };
+  const { accept } = req.body as { accept?: boolean };
+  const user = req.currentUser!;
   const db = getDb();
   const lease = db.prepare('SELECT * FROM leases WHERE id = ?').get(leaseId) as Record<string, unknown> | undefined;
   if (!lease) {
@@ -150,7 +151,22 @@ leasesRouter.post('/:id/respond-renewal', requireRole('tenant', 'agent'), (req: 
     return;
   }
 
-  if (accept && lease.renewal_proposed_rent && lease.renewal_proposed_end_date) {
+  if (user.role === 'tenant' && Number(lease.tenant_id) !== user.id) {
+    res.status(403).json({ error: 'Cannot respond to another tenant\'s lease renewal' });
+    return;
+  }
+
+  if (typeof accept !== 'boolean') {
+    res.status(400).json({ error: 'accept must be true or false' });
+    return;
+  }
+
+  if (String(lease.status) !== 'Renewal Offered' || !lease.renewal_proposed_rent || !lease.renewal_proposed_end_date) {
+    res.status(409).json({ error: 'This lease does not have a renewal offer awaiting a response' });
+    return;
+  }
+
+  if (accept) {
     db.prepare(`
       UPDATE leases
       SET monthly_rent = ?, end_date = ?, status = 'Active',
