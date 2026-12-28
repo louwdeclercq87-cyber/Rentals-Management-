@@ -140,7 +140,9 @@ financialsRouter.post('/rent-run', requireRole('agent'), (req: AuthedRequest, re
       `).all(req.currentUser!.agency_id || 1) as Array<Record<string, unknown>>);
 
   let createdCount = 0;
-  const checkStmt = db.prepare('SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?');
+  // A utilities-only invoice for the same period must not block the rent invoice.
+  // Skip only when this lease already has rent billed for the period.
+  const checkStmt = db.prepare('SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ? AND rent_amount > 0');
   const insertStmt = db.prepare(`
     INSERT INTO invoices (
       invoice_number, lease_id, tenant_id, billing_period, issue_date, due_date,

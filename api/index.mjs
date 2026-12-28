@@ -4949,7 +4949,7 @@ financialsRouter.post("/rent-run", requireRole("agent"), (req, res) => {
         WHERE p.agency_id = ? AND l.status != 'Ended'
       `).all(req.currentUser.agency_id || 1);
   let createdCount = 0;
-  const checkStmt = db.prepare("SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ?");
+  const checkStmt = db.prepare("SELECT id FROM invoices WHERE lease_id = ? AND billing_period = ? AND rent_amount > 0");
   const insertStmt = db.prepare(`
     INSERT INTO invoices (
       invoice_number, lease_id, tenant_id, billing_period, issue_date, due_date,
