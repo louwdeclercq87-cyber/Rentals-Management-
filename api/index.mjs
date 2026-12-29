@@ -6629,8 +6629,11 @@ function formatIcsLocalDateTime(viewingDate, addMinutes = 0) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}${pad(dt.getUTCMinutes())}00`;
 }
-leadsRouter.get("/calendar.ics", (_req, res) => {
+leadsRouter.get("/calendar.ics", requireRole("agent"), (req, res) => {
+  const user = req.currentUser;
   const db = getDb();
+  const scopeSql = user.role === "agent" ? "WHERE p.assigned_agent_id = ?" : "WHERE p.agency_id = ?";
+  const scopeParam = user.role === "agent" ? user.id : user.agency_id || 1;
   const viewings = db.prepare(`
     SELECT pv.*,
            COALESCE(ld.full_name, pv.prospect_name) AS lead_name,
@@ -6647,8 +6650,9 @@ leadsRouter.get("/calendar.ics", (_req, res) => {
     LEFT JOIN leads ld ON ld.id = pv.lead_id
     JOIN properties p ON p.id = pv.property_id
     LEFT JOIN units un ON un.id = pv.unit_id
+    ${scopeSql}
     ORDER BY pv.viewing_date ASC
-  `).all();
+  `).all(scopeParam);
   const nowStamp = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
   const lines = [
     "BEGIN:VCALENDAR",
@@ -6690,7 +6694,7 @@ leadsRouter.get("/calendar.ics", (_req, res) => {
   }
   lines.push("END:VCALENDAR");
   res.setHeader("Content-Type", "text/calendar; charset=utf-8");
-  if (_req.query.download === "1") {
+  if (req.query.download === "1") {
     res.setHeader("Content-Disposition", 'attachment; filename="proppulse-viewings.ics"');
   }
   res.send(lines.join("\r\n"));

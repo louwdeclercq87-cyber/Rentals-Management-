@@ -728,8 +728,11 @@ function formatIcsLocalDateTime(viewingDate: string, addMinutes = 0): string {
 }
 
 // Live iCalendar (.ics) feed & download for Google Calendar / Apple Calendar / Outlook
-leadsRouter.get('/calendar.ics', (_req: AuthedRequest, res) => {
+leadsRouter.get('/calendar.ics', requireRole('agent'), (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
   const db = getDb();
+  const scopeSql = user.role === 'agent' ? 'WHERE p.assigned_agent_id = ?' : 'WHERE p.agency_id = ?';
+  const scopeParam = user.role === 'agent' ? user.id : (user.agency_id || 1);
   const viewings = db.prepare(`
     SELECT pv.*,
            COALESCE(ld.full_name, pv.prospect_name) AS lead_name,
@@ -746,8 +749,9 @@ leadsRouter.get('/calendar.ics', (_req: AuthedRequest, res) => {
     LEFT JOIN leads ld ON ld.id = pv.lead_id
     JOIN properties p ON p.id = pv.property_id
     LEFT JOIN units un ON un.id = pv.unit_id
+    ${scopeSql}
     ORDER BY pv.viewing_date ASC
-  `).all() as Array<Record<string, unknown>>;
+  `).all(scopeParam) as Array<Record<string, unknown>>;
 
   const nowStamp = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
   const lines: string[] = [
@@ -794,7 +798,7 @@ leadsRouter.get('/calendar.ics', (_req: AuthedRequest, res) => {
   lines.push('END:VCALENDAR');
 
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-  if (_req.query.download === '1') {
+  if (req.query.download === '1') {
     res.setHeader('Content-Disposition', 'attachment; filename="proppulse-viewings.ics"');
   }
   res.send(lines.join('\r\n'));

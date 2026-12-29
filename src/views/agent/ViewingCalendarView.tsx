@@ -3,7 +3,7 @@ import {
   CalendarDays, ChevronLeft, ChevronRight, Plus, CheckCircle2, Flame, Sun, Snowflake,
   Clock, MapPin, Phone, UserPlus, ArrowRight, FileCheck2, ExternalLink, Download, Copy, Check, Link2,
 } from 'lucide-react';
-import { apiFetch, formatZAR } from '../../api.ts';
+import { apiFetch, formatZAR, getActiveUserId } from '../../api.ts';
 import { Modal, StatusBadge } from '../../components/ui.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { Lead, PropertyViewing, Property } from '../../types.ts';
@@ -218,6 +218,24 @@ export function ViewingCalendarView({ onNavigate }: { onNavigate?: (view: string
       showToast('Live iCalendar (.ics) feed URL copied!');
       setTimeout(() => setCopiedFeedUrl(false), 2500);
     });
+  }
+
+  async function handleDownloadCalendar() {
+    const userId = getActiveUserId();
+    const headers = new Headers();
+    if (userId !== null) headers.set('X-User-Id', String(userId));
+    const res = await fetch('/api/leads/calendar.ics?download=1', { headers });
+    if (!res.ok) {
+      showToast('Could not download the viewing calendar.', 'error');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'proppulse-viewings.ics';
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   function openCompleteModal(v: PropertyViewing) {
@@ -1057,13 +1075,13 @@ export function ViewingCalendarView({ onNavigate }: { onNavigate?: (view: string
               Download your full Viewing Calendar file with property addresses, prospect phone numbers, and SAST times, then upload it directly in Google Calendar Settings.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
-              <a
-                href="/api/leads/calendar.ics?download=1"
-                download="proppulse-viewings.ics"
+              <button
+                type="button"
+                onClick={() => { void handleDownloadCalendar(); }}
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
               >
                 <Download className="w-3.5 h-3.5" /> Download .ics Calendar File
-              </a>
+              </button>
               <a
                 href={`https://calendar.google.com/calendar/r/settings/export${googleEmail.trim() ? `?authuser=${encodeURIComponent(googleEmail.trim())}` : ''}`}
                 target="_blank"
