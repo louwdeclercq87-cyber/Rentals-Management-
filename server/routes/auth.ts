@@ -239,8 +239,26 @@ authRouter.get('/me', attachUser, (req: AuthedRequest, res) => {
     unreadMessages = Number((db.prepare(`
       SELECT COUNT(*) AS c FROM messages m
       LEFT JOIN properties p ON p.id = m.property_id
-      WHERE m.is_read_by_agent = 0 AND (p.assigned_agent_id = ? OR m.sender_user_id = ?)
-    `).get(user.id, user.id) as { c: number }).c);
+      WHERE m.is_read_by_agent = 0 AND (
+        p.assigned_agent_id = ?
+        OR m.sender_user_id = ?
+        OR EXISTS (
+          SELECT 1
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties tp ON tp.id = un.property_id
+          WHERE l.tenant_id = m.participant_user_id
+            AND tp.assigned_agent_id = ?
+            AND l.status != 'Ended'
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM properties lp
+          WHERE lp.landlord_id = m.participant_user_id
+            AND lp.assigned_agent_id = ?
+        )
+      )
+    `).get(user.id, user.id, user.id, user.id) as { c: number }).c);
     pendingMaintenanceApprovals = Number((db.prepare(`
       SELECT COUNT(*) AS c FROM maintenance_tickets mt
       JOIN units u ON u.id = mt.unit_id

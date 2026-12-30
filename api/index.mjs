@@ -3302,8 +3302,26 @@ authRouter.get("/me", attachUser, (req, res) => {
     unreadMessages = Number(db.prepare(`
       SELECT COUNT(*) AS c FROM messages m
       LEFT JOIN properties p ON p.id = m.property_id
-      WHERE m.is_read_by_agent = 0 AND (p.assigned_agent_id = ? OR m.sender_user_id = ?)
-    `).get(user.id, user.id).c);
+      WHERE m.is_read_by_agent = 0 AND (
+        p.assigned_agent_id = ?
+        OR m.sender_user_id = ?
+        OR EXISTS (
+          SELECT 1
+          FROM leases l
+          JOIN units un ON un.id = l.unit_id
+          JOIN properties tp ON tp.id = un.property_id
+          WHERE l.tenant_id = m.participant_user_id
+            AND tp.assigned_agent_id = ?
+            AND l.status != 'Ended'
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM properties lp
+          WHERE lp.landlord_id = m.participant_user_id
+            AND lp.assigned_agent_id = ?
+        )
+      )
+    `).get(user.id, user.id, user.id, user.id).c);
     pendingMaintenanceApprovals = Number(db.prepare(`
       SELECT COUNT(*) AS c FROM maintenance_tickets mt
       JOIN units u ON u.id = mt.unit_id
@@ -5647,6 +5665,51 @@ inspectionsRouter.post("/:id/items/:itemId/create-ticket", requireRole("agent"),
 // server/routes/communications.ts
 import { Router as Router9 } from "express";
 var communicationsRouter = Router9();
+function resolvePortalPropertyId(user) {
+  if (!user) return null;
+  const db = getDb();
+  if (user.role === "tenant") {
+    const row = db.prepare(`
+      SELECT un.property_id AS property_id
+      FROM leases l
+      JOIN units un ON un.id = l.unit_id
+      WHERE l.tenant_id = ? AND l.status != 'Ended'
+      ORDER BY l.id DESC
+      LIMIT 1
+    `).get(user.id);
+    return row ? Number(row.property_id) : null;
+  }
+  if (user.role === "landlord") {
+    const row = db.prepare(`
+      SELECT id AS property_id
+      FROM properties
+      WHERE landlord_id = ?
+      ORDER BY id ASC
+      LIMIT 1
+    `).get(user.id);
+    return row ? Number(row.property_id) : null;
+  }
+  return null;
+}
+var AGENT_MESSAGE_SCOPE = `
+  p.assigned_agent_id = ?
+  OR m.sender_user_id = ?
+  OR EXISTS (
+    SELECT 1
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties tp ON tp.id = un.property_id
+    WHERE l.tenant_id = m.participant_user_id
+      AND tp.assigned_agent_id = ?
+      AND l.status != 'Ended'
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM properties lp
+    WHERE lp.landlord_id = m.participant_user_id
+      AND lp.assigned_agent_id = ?
+  )
+`;
 communicationsRouter.get("/people", requireRole("agent"), (req, res) => {
   const user = req.currentUser;
   const db = getDb();
@@ -5779,9 +5842,9 @@ communicationsRouter.get("/", (req, res) => {
       JOIN users s ON s.id = m.sender_user_id
       JOIN users part ON part.id = m.participant_user_id
       LEFT JOIN properties p ON p.id = m.property_id
-      WHERE p.assigned_agent_id = ? OR m.sender_user_id = ?
+      WHERE ${AGENT_MESSAGE_SCOPE}
       ORDER BY m.created_at ASC
-    `).all(user.id, user.id);
+    `).all(user.id, user.id, user.id, user.id);
   } else {
     messages = db.prepare(`
       SELECT m.*,
@@ -5897,6 +5960,7 @@ communicationsRouter.post("/messages", (req, res) => {
     return;
   }
   const db = getDb();
+  const resolvedPropertyId = property_id ? Number(property_id) : user.role === "tenant" || user.role === "landlord" ? resolvePortalPropertyId(user) : null;
   const result = db.prepare(`
     INSERT INTO messages (
       thread_subject, participant_user_id, sender_user_id, property_id, body,
@@ -5906,7 +5970,7 @@ communicationsRouter.post("/messages", (req, res) => {
     String(thread_subject),
     resolvedParticipant,
     user.id,
-    property_id ? Number(property_id) : null,
+    resolvedPropertyId,
     String(body),
     user.role === "agent" ? 1 : 0,
     user.role === "agent" ? 0 : 1

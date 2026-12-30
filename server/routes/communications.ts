@@ -5,6 +5,53 @@ import type { AuthedRequest } from '../middleware.ts';
 
 export const communicationsRouter = Router();
 
+function resolvePortalPropertyId(user: AuthedRequest['currentUser']): number | null {
+  if (!user) return null;
+  const db = getDb();
+  if (user.role === 'tenant') {
+    const row = db.prepare(`
+      SELECT un.property_id AS property_id
+      FROM leases l
+      JOIN units un ON un.id = l.unit_id
+      WHERE l.tenant_id = ? AND l.status != 'Ended'
+      ORDER BY l.id DESC
+      LIMIT 1
+    `).get(user.id) as { property_id: number } | undefined;
+    return row ? Number(row.property_id) : null;
+  }
+  if (user.role === 'landlord') {
+    const row = db.prepare(`
+      SELECT id AS property_id
+      FROM properties
+      WHERE landlord_id = ?
+      ORDER BY id ASC
+      LIMIT 1
+    `).get(user.id) as { property_id: number } | undefined;
+    return row ? Number(row.property_id) : null;
+  }
+  return null;
+}
+
+const AGENT_MESSAGE_SCOPE = `
+  p.assigned_agent_id = ?
+  OR m.sender_user_id = ?
+  OR EXISTS (
+    SELECT 1
+    FROM leases l
+    JOIN units un ON un.id = l.unit_id
+    JOIN properties tp ON tp.id = un.property_id
+    WHERE l.tenant_id = m.participant_user_id
+      AND tp.assigned_agent_id = ?
+      AND l.status != 'Ended'
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM properties lp
+    WHERE lp.landlord_id = m.participant_user_id
+      AND lp.assigned_agent_id = ?
+  )
+`;
+
 // People Directory (Scoped per agent's assigned properties; Agency sees all)
 communicationsRouter.get('/people', requireRole('agent'), (req: AuthedRequest, res) => {
   const user = req.currentUser!;
@@ -146,9 +193,9 @@ communicationsRouter.get('/', (req: AuthedRequest, res) => {
       JOIN users s ON s.id = m.sender_user_id
       JOIN users part ON part.id = m.participant_user_id
       LEFT JOIN properties p ON p.id = m.property_id
-      WHERE p.assigned_agent_id = ? OR m.sender_user_id = ?
+      WHERE ${AGENT_MESSAGE_SCOPE}
       ORDER BY m.created_at ASC
-    `).all(user.id, user.id);
+    `).all(user.id, user.id, user.id, user.id);
   } else {
     messages = db.prepare(`
       SELECT m.*,
@@ -271,6 +318,9 @@ communicationsRouter.post('/messages', (req: AuthedRequest, res) => {
   }
 
   const db = getDb();
+  const resolvedPropertyId = property_id
+    ? Number(property_id)
+    : (user.role === 'tenant' || user.role === 'landlord' ? resolvePortalPropertyId(user) : null);
   const result = db.prepare(`
     INSERT INTO messages (
       thread_subject, participant_user_id, sender_user_id, property_id, body,
@@ -280,7 +330,7 @@ communicationsRouter.post('/messages', (req: AuthedRequest, res) => {
     String(thread_subject),
     resolvedParticipant,
     user.id,
-    property_id ? Number(property_id) : null,
+    resolvedPropertyId,
     String(body),
     user.role === 'agent' ? 1 : 0,
     user.role === 'agent' ? 0 : 1
