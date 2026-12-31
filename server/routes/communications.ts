@@ -83,6 +83,14 @@ communicationsRouter.post('/people', requireRole('agent'), (req: AuthedRequest, 
     return;
   }
 
+  // Directory creates portal contacts only. Accepting agency/agent here lets a
+  // caller mint a staff login (default password demo123) and take over the agency.
+  const contactRole = String(role);
+  if (contactRole !== 'landlord' && contactRole !== 'tenant') {
+    res.status(400).json({ error: 'Role must be landlord or tenant' });
+    return;
+  }
+
   const initials = String(name).trim().split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'PP';
   const db = getDb();
   const agencyId = req.currentUser!.agency_id || 1;
@@ -93,7 +101,7 @@ communicationsRouter.post('/people', requireRole('agent'), (req: AuthedRequest, 
       employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone, agency_id
     ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    String(role),
+    contactRole,
     String(name),
     String(email),
     String(phone || ''),

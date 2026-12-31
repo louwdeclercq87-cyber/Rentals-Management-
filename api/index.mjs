@@ -5720,6 +5720,11 @@ communicationsRouter.post("/people", requireRole("agent"), (req, res) => {
     res.status(400).json({ error: "Role, name, and email are required" });
     return;
   }
+  const contactRole = String(role);
+  if (contactRole !== "landlord" && contactRole !== "tenant") {
+    res.status(400).json({ error: "Role must be landlord or tenant" });
+    return;
+  }
   const initials = String(name).trim().split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase() || "PP";
   const db = getDb();
   const agencyId = req.currentUser.agency_id || 1;
@@ -5730,7 +5735,7 @@ communicationsRouter.post("/people", requireRole("agent"), (req, res) => {
       employer_or_business, monthly_net_income, emergency_contact_name, emergency_contact_phone, agency_id
     ) VALUES (?, ?, ?, 'demo123', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    String(role),
+    contactRole,
     String(name),
     String(email),
     String(phone || ""),
